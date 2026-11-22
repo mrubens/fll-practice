@@ -544,34 +544,74 @@ $('#btnNew').addEventListener('click', async () => {
 
 // Projects list popover.
 const panel = $('#projectsPanel');
-$('#btnProjects').addEventListener('click', (e) => { e.stopPropagation(); renderProjects(); panel.hidden = !panel.hidden; });
-document.addEventListener('click', (e) => { if (!panel.hidden && !panel.contains(e.target)) panel.hidden = true; });
+$('#btnProjects').addEventListener('click', (e) => {
+  e.stopPropagation(); selecting = null; renderProjects(); panel.hidden = !panel.hidden;
+  if (!panel.hidden) {   // keep the list on screen: open toward whichever side has room
+    panel.style.left = panel.style.right = '';
+    if (panel.getBoundingClientRect().left < 8) { panel.style.left = '0'; panel.style.right = 'auto'; }
+  }
+});
+// A click in a confirm dialog (gone by now) or inside the list keeps it open.
+document.addEventListener('click', (e) => { if (!panel.hidden && e.target.isConnected && !panel.contains(e.target)) panel.hidden = true; });
+let selecting = null;   // a Set of project ids while choosing several to delete, else null
+function deleteProjects(ids) {
+  for (const id of ids) delete store.projects[id];
+  if (!store.projects[store.current]) {
+    const next = Object.values(store.projects).sort((a, b) => b.updated - a.updated)[0];
+    if (next) loadProject(next.id); else { const build = normalizeBuild(store.lastBuild || defaultBuild()); createProject('Project 1', emptyState(build), build); }
+  }
+  saveStore();
+}
 function renderProjects() {
   const list = Object.values(store.projects).sort((a, b) => b.updated - a.updated);
-  panel.innerHTML = '<h3>My projects</h3>' + list.map((p) => `
-    <div class="proj${p.id === store.current ? ' current' : ''}" data-id="${p.id}">
+  const n = selecting ? selecting.size : 0;
+  panel.innerHTML = `<div class="proj-head"><h3>My projects</h3>${list.length > 1
+    ? `<button type="button" class="tb sel-toggle">${selecting ? 'Done' : 'Select'}</button>` : ''}</div>`
+    + list.map((p) => `
+    <div class="proj${p.id === store.current ? ' current' : ''}${selecting?.has(p.id) ? ' picked' : ''}" data-id="${p.id}">
+      ${selecting ? `<input type="checkbox" class="pick" aria-label="Select"${selecting.has(p.id) ? ' checked' : ''}>` : ''}
       <button type="button" class="open"><span class="pn"></span><span class="pd">${new Date(p.updated).toLocaleString()}</span></button>
-      <button type="button" class="del" aria-label="Delete project">&times;</button>
+      ${selecting ? '' : '<button type="button" class="del" title="Delete this project">Delete</button>'}
     </div>`).join('')
-    + `<button type="button" class="tb add-sample" title="LEGO's Training Camp 1 lesson program, on the Training Camp robot">Add Training Camp 1</button>`;
-  panel.querySelector('.add-sample').addEventListener('click', () => {
+    + (selecting
+      ? `<div class="sel-bar"><button type="button" class="tb sel-all">${n === list.length ? 'Select none' : 'Select all'}</button>
+         <button type="button" class="tb danger del-picked"${n ? '' : ' disabled'}>Delete ${n || ''} selected</button></div>`
+      : `<button type="button" class="tb add-sample" title="LEGO's Training Camp 1 lesson program, on the Training Camp robot">Add Training Camp 1</button>`);
+  panel.querySelector('.sel-toggle')?.addEventListener('click', (e) => { e.stopPropagation(); selecting = selecting ? null : new Set(); renderProjects(); });
+  panel.querySelector('.add-sample')?.addEventListener('click', () => {
     createProject(SAMPLE_NAME, structuredClone(SAMPLE_STATE), normalizeBuild({ ...PRESETS['training-camp'], preset: 'training-camp' }));
     panel.hidden = true;
     toast(`Added ${SAMPLE_NAME} (My projects).`);
   });
+  panel.querySelector('.sel-all')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    selecting = new Set(selecting.size === list.length ? [] : list.map((p) => p.id));
+    renderProjects();
+  });
+  panel.querySelector('.del-picked')?.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    const names = list.filter((p) => selecting.has(p.id)).map((p) => p.name);
+    const shown = names.length > 8 ? [...names.slice(0, 8), `and ${names.length - 8} more`] : names;
+    const ok = await modal({ message: `Delete ${names.length} project${names.length > 1 ? 's' : ''}? This cannot be undone.\n\n${shown.join('\n')}`, cancel: true });
+    if (!ok) return;
+    deleteProjects([...selecting]);
+    toast(`Deleted ${names.length} project${names.length > 1 ? 's' : ''}.`);
+    selecting = null;
+    renderProjects();
+  });
   panel.querySelectorAll('.proj').forEach((row, i) => {
+    const id = row.dataset.id;
     row.querySelector('.pn').textContent = list[i].name;
-    row.querySelector('.open').addEventListener('click', () => { loadProject(row.dataset.id); panel.hidden = true; });
-    row.querySelector('.del').addEventListener('click', async (e) => {
+    row.querySelector('.open').addEventListener('click', (e) => {
+      if (selecting) { e.stopPropagation(); selecting.has(id) ? selecting.delete(id) : selecting.add(id); renderProjects(); return; }
+      loadProject(id); panel.hidden = true;
+    });
+    row.querySelector('.pick')?.addEventListener('change', (e) => { e.target.checked ? selecting.add(id) : selecting.delete(id); renderProjects(); });
+    row.querySelector('.del')?.addEventListener('click', async (e) => {
       e.stopPropagation();
       const ok = await modal({ message: `Delete "${list[i].name}"? This cannot be undone.`, cancel: true });
       if (!ok) return;
-      delete store.projects[row.dataset.id];
-      if (store.current === row.dataset.id) {
-        const next = Object.values(store.projects).sort((a, b) => b.updated - a.updated)[0];
-        if (next) loadProject(next.id); else { const build = normalizeBuild(store.lastBuild || defaultBuild()); createProject('Project 1', emptyState(build), build); }
-      }
-      saveStore();
+      deleteProjects([id]);
       renderProjects();
     });
   });
