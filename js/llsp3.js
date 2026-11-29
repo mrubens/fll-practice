@@ -48,10 +48,18 @@ export function workspaceToProject(workspace) {
     return emitBlock(block, parentId, false);
   };
 
-  const emitBlock = (block, parentId, topLevel) => {
+  // The SPIKE app has no disabled blocks, and a disabled block does not run here: each one goes in the file as a loose
+  // stack of its own beside where it was (a stack with no hat, which the SPIKE app does not run either).
+  const loose = [];
+  const enabledFrom = (b) => {
+    while (b && !b.isEnabled()) { loose.push(b); b = b.getNextBlock(); }
+    return b;
+  };
+
+  const emitBlock = (block, parentId, topLevel, alone = false) => {
     const id = sb3Id();
     const rec = { opcode: block.type, next: null, parent: parentId, inputs: {}, fields: {}, shadow: block.isShadow(), topLevel };
-    if (topLevel) { const xy = block.getRelativeToSurfaceXY(); rec.x = Math.round(xy.x); rec.y = Math.round(xy.y); }
+    if (topLevel) { const xy = block.getRelativeToSurfaceXY(); rec.x = Math.round(xy.x) + (block.isEnabled() || block.type === 'procedures_definition' ? 0 : 320); rec.y = Math.round(xy.y); }
     if (block.type === 'procedures_prototype' || block.type === 'procedures_call') rec.mutation = mutationFor(block);
     blocks[id] = rec;
     for (const input of block.inputList) {
@@ -62,16 +70,21 @@ export function workspaceToProject(workspace) {
       if (!input.connection) continue;
       const target = input.connection.targetBlock();
       if (input.type === B.inputs.inputTypes.STATEMENT) {
-        if (target) rec.inputs[input.name] = [2, emitBlock(target, id, false)];
+        const first = enabledFrom(target);
+        if (first) rec.inputs[input.name] = [2, emitBlock(first, id, false)];
       } else if (input.type === B.inputs.inputTypes.VALUE) {
         if (!target) continue;
         if (target.isShadow()) { rec.inputs[input.name] = [1, emitValue(target, id)]; continue; }
         const shadowState = input.connection.getShadowState ? input.connection.getShadowState() : null;
+        if (!target.isEnabled()) {   // a disabled reporter: the input is left as its default value
+          if (shadowState) rec.inputs[input.name] = [1, emitShadowState(shadowState, id)];
+          continue;
+        }
         const val = emitValue(target, id);
         rec.inputs[input.name] = shadowState ? [3, val, emitShadowState(shadowState, id)] : [2, val];
       }
     }
-    const next = block.getNextBlock();
+    const next = alone ? null : enabledFrom(block.getNextBlock());
     if (next) rec.next = emitBlock(next, id, false);
     return id;
   };
@@ -79,8 +92,22 @@ export function workspaceToProject(workspace) {
   for (const top of workspace.getTopBlocks(true)) {
     if (top.isShadow()) continue;
     if (!BLOCK_BY_OP[top.type] && !PRIMITIVES[top.type] && !PROCEDURE_OPS.has(top.type)) continue;
+    if (!top.isEnabled() && top.type.startsWith('flipperevents_when')) {
+      // a disabled hat would run in the SPIKE app: keep its blocks, loose, without it
+      const first = enabledFrom(top.getNextBlock());
+      if (first) emitBlock(first, null, true);
+      continue;
+    }
+    if (!top.isEnabled() && top.type === 'procedures_definition') {
+      // a disabled My Block does nothing when called: an empty definition, with its blocks loose beside it
+      const first = enabledFrom(top.getNextBlock());
+      emitBlock(top, null, true, true);
+      if (first) { const rid = emitBlock(first, null, true); blocks[rid].x += 320; }
+      continue;
+    }
     emitBlock(top, null, true);
   }
+  while (loose.length) emitBlock(loose.shift(), null, true, true);
 
   const used = new Set();
   for (const rec of Object.values(blocks)) { const e = extensionOf(rec.opcode); if (e) used.add(e); }

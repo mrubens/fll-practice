@@ -206,7 +206,8 @@ const pyIdent = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9_]+/g, '_'
 const pyStr = (s) => JSON.stringify(String(s ?? ''));
 
 export function compileToPython(workspace, robotConfig) {
-  const tops = workspace.getTopBlocks(true).filter((b) => !b.isShadow() && b.type.startsWith('flipperevents_when'));
+  // a disabled block (right-click > Disable Block) does not run, nor anything inside it: the same as leaving it out
+  const tops = workspace.getTopBlocks(true).filter((b) => !b.isShadow() && b.isEnabled() && b.type.startsWith('flipperevents_when'));
   const out = [];
   const tasks = [];
   const warnings = new Set();
@@ -220,7 +221,7 @@ export function compileToPython(workspace, robotConfig) {
   for (const d of defs) {
     const params = d.proc.argumentnames.map((n, i) => 'p_' + (pyIdent(n) || ('arg' + i)));
     ctx.args = Object.fromEntries(d.proc.argumentnames.map((n, i) => [n, params[i]]));
-    const body = compileStack(d.block.getNextBlock(), ctx, 1);
+    const body = d.block.isEnabled() ? compileStack(d.block.getNextBlock(), ctx, 1) : [];
     ctx.args = null;
     myBlockDefs.push([`async def ${d.pyName}(${params.join(', ')}):`, `${INDENT}# My Block "${d.proc.proccode.split(' %')[0]}"`, ...(body.length ? body : [INDENT + 'pass'])].join('\n'));
   }
@@ -283,7 +284,8 @@ function hatPredicate(hat, ctx) {
 function compileStack(block, ctx, depth) {
   const lines = [];
   const ind = INDENT.repeat(depth);
-  while (block) {
+  for (; block; block = block.getNextBlock()) {
+    if (!block.isEnabled()) continue;
     const gen = STATEMENTS[block.type];
     if (gen) {
       const res = gen(block, ctx, depth);
@@ -292,7 +294,6 @@ function compileStack(block, ctx, depth) {
       ctx.warnings.add(`"${block.type}" has no Python equivalent and was skipped.`);
       lines.push(`${ind}pass  # unsupported: ${block.type}`);
     }
-    block = block.getNextBlock();
   }
   return lines;
 }
@@ -305,7 +306,7 @@ function substack(block, name, ctx, depth) {
 // ---- expressions ----
 function value(block, name, ctx) {
   const t = block.getInputTargetBlock(name);
-  if (!t) return null;
+  if (!t || !t.isEnabled()) return null;
   return expr(t, ctx);
 }
 function num(block, name, ctx) { const v = value(block, name, ctx); return v === null ? '0' : `num(${v})`; }

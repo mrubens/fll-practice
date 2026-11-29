@@ -67,7 +67,7 @@ export class Runtime {
     this.paused = false; this.gateWaiters = [];
     this.vars = new Map(Object.entries(vars || {}));
     this.edge = new Map(Object.entries(edge || {}));
-    this.hats = this.workspace.getTopBlocks(true).filter((b) => b.type.startsWith('flipperevents_when') && !b.isShadow());
+    this.hats = this.workspace.getTopBlocks(true).filter((b) => b.type.startsWith('flipperevents_when') && !b.isShadow() && b.isEnabled());
     this.ff = { paths };
     for (const hat of this.hats) if (paths[hat.id]) this.launch(hat, paths[hat.id]);
     this.ff = null;
@@ -75,7 +75,10 @@ export class Runtime {
   }
   /** While fast-forwarding, the next block the path says this thread executed (or null at the end). */
   ffNext(ctx) { return ctx.ffPath && ctx.path.length < ctx.ffLen ? ctx.ffPath[ctx.path.length] : null; }
-  ffEnters(ctx, first) { return !!first && this.ffNext(ctx) === first.id; }
+  ffEnters(ctx, first) {
+    while (first && !first.isEnabled()) first = first.getNextBlock();   // a stack's disabled blocks are never on a path
+    return !!first && this.ffNext(ctx) === first.id;
+  }
 
   log(msg) { this.onLog(msg); }
 
@@ -88,7 +91,7 @@ export class Runtime {
     this.edge.clear();
     this.threads.clear();
     this.tickWaiters = [];
-    this.hats = this.workspace.getTopBlocks(true).filter((b) => b.type.startsWith('flipperevents_when') && !b.isShadow());
+    this.hats = this.workspace.getTopBlocks(true).filter((b) => b.type.startsWith('flipperevents_when') && !b.isShadow() && b.isEnabled());
     this.running = true;
     this.paused = false; this.pauseNext = false; this.gateWaiters = []; this.stepsTaken = 0; this.finished = false; this.quickNoted = false;
     for (const hat of this.hats) if (hat.type === 'flipperevents_whenProgramStarts') this.launch(hat);
@@ -240,10 +243,10 @@ export class Runtime {
   }
 
   async execStack(block, ctx) {
-    while (block) {
+    for (; block; block = block.getNextBlock()) {
       if (ctx.stopped) throw new StopSignal();
+      if (!block.isEnabled()) continue;   // disabled (right-click > Disable Block): skipped, with everything inside it
       await this.exec(block, ctx);
-      block = block.getNextBlock();
     }
   }
 
@@ -274,7 +277,7 @@ export class Runtime {
 
   value(block, name) {
     const target = block.getInputTargetBlock(name);
-    if (!target) return null;
+    if (!target || !target.isEnabled()) return null;
     return this.evalReporter(target);
   }
   num(block, name) { return num(this.value(block, name)); }
@@ -421,6 +424,7 @@ const HANDLERS = {
     const proc = b.proc_;
     const def = findDefinition(this.workspace, proc.proccode);
     if (!def) { this.log(`My Block "${proc.proccode.split(' %')[0]}" has no definition.`); return; }
+    if (!def.block.isEnabled()) return;   // its definition is disabled: the call does nothing
     const kinds = argKinds(proc.proccode);
     const frame = {};
     def.proc.argumentids.forEach((id, i) => {
