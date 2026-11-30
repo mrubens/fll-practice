@@ -810,7 +810,7 @@ $('#btnPython').addEventListener('click', () => {
 });
 
 // ---------- hub over Web Bluetooth ----------
-const hubBtn = $('#btnHub'), sendBtn = $('#btnSendHub'), stopHubBtn = $('#btnStopHub'), slotSel = $('#hubSlot');
+const hubBtn = $('#btnHub'), sendBtn = $('#btnSendHub'), saveHubBtn = $('#btnSaveHub'), stopHubBtn = $('#btnStopHub'), slotSel = $('#hubSlot');
 let hubLink = null;
 // The hub keeps 20 programs (slots 0-19), like the SPIKE App's slot picker. Each project remembers its slot, which
 // also goes into its .llsp3.
@@ -823,6 +823,7 @@ function hubUi() {
   hubBtn.textContent = on ? hubLink.name : 'Connect hub';
   hubBtn.classList.toggle('connected', on);
   sendBtn.hidden = !on;
+  saveHubBtn.hidden = !on;
   stopHubBtn.hidden = !on;
   slotSel.hidden = !on;
   syncSlot();
@@ -847,19 +848,43 @@ if (!bleSupported()) {
     hubUi();
   });
 }
-sendBtn.addEventListener('click', async () => {
-  if (!hubLink || !hubLink.connected) return;
-  const code = currentPython();
-  sendBtn.disabled = true;
+/**
+ * What sending project `p` to `slot` would replace: the project this browser last sent to that slot of this hub or,
+ * when it has sent none there, the other projects set to the same slot. Null when there is nothing to warn about.
+ */
+function slotConflict(p, slot, hubName) {
+  const last = store.hubSlots?.[hubName]?.[slot];
+  if (last) return last.id === p.id ? null : `Slot ${slot} of ${hubName} has "${store.projects[last.id]?.name || last.name}".`;
+  const others = Object.values(store.projects).filter((q) => q.id !== p.id && (Number.isInteger(q.slot) ? q.slot : 0) === slot).map((q) => `"${q.name}"`);
+  if (!others.length) return null;
+  const list = others.slice(0, 3).join(', ') + (others.length > 3 ? ` and ${others.length - 3} more` : '');
+  return `${list} ${others.length > 1 ? 'are' : 'is'} also set to slot ${slot}.`;
+}
+let hubBusy = false;
+/** Upload the open project to its slot and, with `start`, run it there at once. */
+async function sendToHub(btn, start) {
+  if (hubBusy || !hubLink || !hubLink.connected) return;
+  hubBusy = true; sendBtn.disabled = saveHubBtn.disabled = slotSel.disabled = true;
+  const label = btn.textContent, p = currentProject(), slot = hubSlot(), link = hubLink;
   try {
-    await hubLink.uploadProgram(code, hubSlot(), { start: true, onProgress: (p) => { sendBtn.textContent = `Sending ${Math.round(p * 100)}%`; } });
+    const conflict = slotConflict(p, slot, link.name);
+    if (conflict && !await modal({ message: `${conflict}\nReplace what is in the slot with "${p.name}"? To keep it, cancel and pick another slot.`, cancel: true, okLabel: 'Replace', careful: true })) return;
+    if (!link.connected) return;
+    const code = currentPython();
+    // from here the slot is this project's: an upload clears it first
+    ((store.hubSlots ||= {})[link.name] ||= {})[slot] = { id: p.id, name: p.name };
+    p.slot = slot;
+    saveStore();
+    await link.uploadProgram(code, slot, { start, onProgress: (f) => { btn.textContent = `${start ? 'Sending' : 'Saving'} ${Math.round(f * 100)}%`; } });
   } catch (err) {
-    toast('Sending failed: ' + (err.message || err), 'error');
+    toast(`${start ? 'Sending' : 'Saving'} failed: ` + (err.message || err), 'error');
   } finally {
-    sendBtn.disabled = false;
-    sendBtn.textContent = 'Send to hub';
+    hubBusy = false; sendBtn.disabled = saveHubBtn.disabled = slotSel.disabled = false;
+    btn.textContent = label;
   }
-});
+}
+sendBtn.addEventListener('click', () => sendToHub(sendBtn, true));
+saveHubBtn.addEventListener('click', () => sendToHub(saveHubBtn, false));
 stopHubBtn.addEventListener('click', async () => {
   if (!hubLink || !hubLink.connected) return;
   try { await hubLink.stopProgram(hubSlot()); } catch (err) { toast('Could not stop: ' + (err.message || err), 'error'); }

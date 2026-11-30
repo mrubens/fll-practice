@@ -457,15 +457,19 @@ export function installDialogs() {
       ${opts.input ? '<input class="in" type="text" autocomplete="off" maxlength="40">' : ''}
       <div class="btns">${opts.cancel ? '<button type="button" class="cancel">Cancel</button>' : ''}<button type="button" class="ok">OK</button></div>
     </div>`;
+    if (opts.okLabel) back.querySelector('.ok').textContent = opts.okLabel;
     back.querySelector('.msg').textContent = opts.message;
     const input = back.querySelector('.in');
     if (input) input.value = opts.defaultValue ?? '';
     const done = (v) => { back.remove(); resolve(v); };
     back.querySelector('.ok').addEventListener('click', () => done(input ? input.value : true));
     back.querySelector('.cancel')?.addEventListener('click', () => done(input ? null : false));
-    back.addEventListener('keydown', (e) => { if (e.key === 'Enter') done(input ? input.value : true); if (e.key === 'Escape') done(input ? null : false); });
+    back.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.target.closest('.cancel')) done(input ? input.value : true);   // on Cancel, Enter presses Cancel
+      if (e.key === 'Escape') done(input ? null : false);
+    });
     document.body.appendChild(back);
-    (input || back.querySelector('.ok')).focus();
+    (input || back.querySelector(opts.careful ? '.cancel' : '.ok')).focus();
     if (input) input.select();
   });
   B.dialog.setPrompt((message, defaultValue, callback) => modal({ message, defaultValue, input: true, cancel: true }).then(callback));
