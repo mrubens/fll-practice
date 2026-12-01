@@ -282,6 +282,13 @@ export class SpikeHub {
     }
   }
 
+  /** Delete the program in a slot. False when the hub refused, which it does for a slot that is already empty. */
+  async clearSlot(slot) {
+    if (!this.info) throw new Error('Not connected');
+    const res = await this.request(messages.clearSlot(slot), MSG.ClearSlotResponse);
+    return res[1] === 0x00;
+  }
+
   async stopProgram(slot = 0) {
     await this.status(messages.programFlow(true, slot), MSG.ProgramFlowResponse, 'Stopping the program');
     this.emit('status', 'Program stopped');

@@ -37,8 +37,9 @@ Not affiliated with FIRST or the LEGO Group.
    reliable way.
 2. **Connect hub**, then **Send to hub** (uploads and starts it) or **Save to hub** (uploads only, to run later from
    the hub's buttons) compile the program to SPIKE Python and upload it over Bluetooth to the chosen slot (Chrome or
-   Edge; not Safari or iPad). It asks before replacing another project from the same browser. **Save to hub** hasn't
-   been tried on a physical hub yet. **Python** shows the generated code.
+   Edge; not Safari or iPad). It asks before replacing another project from the same browser. **Clear slot** deletes
+   the program in the chosen slot from the hub. **Save to hub** and **Clear slot** haven't been tried on a physical hub
+   yet. **Python** shows the generated code.
 
 ## How accurate it is
 
