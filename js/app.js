@@ -525,15 +525,21 @@ function attachmentLabel(build) {
   const b = normalizeBuild(build), k = attachmentKey(b.attachment);
   return ((b.chassis || 'driving-base') === robot.build.chassis && (shelf.items || []).find((it) => it.key === k)?.name) || attachmentName(b.attachment, b.chassis);
 }
+/** Where a program starts on the season table: its own start, or the table's when it has none. */
+let seasonStart = { x: -90, y: 20, heading: 0 };      // mat/season.json's, until it has loaded
+function startOf(p) {
+  if (world.season && world.tableStart) seasonStart = world.tableStart;
+  return p.launch || seasonStart;
+}
 /** A program's attachment, the side it starts on and when it last changed, for the My programs list; and its exact start. */
 function programSetup(p) {
-  const b = p.build || store.lastBuild || defaultBuild(), on = p.launch && p.launch.board, name = attachmentLabel(b);
+  const b = p.build || store.lastBuild || defaultBuild(), at = startOf(p), on = at.board, name = attachmentLabel(b);
   const other = on && on !== 'season' ? boardById(on).name : null;
-  const start = !p.launch ? 'Start not set' : other || `${homeSide(p.launch.x) === 'left' ? 'Left' : 'Right'} → ${p.end ? endWord(p.end) : '?'}`;
+  const start = other || `${homeSide(at.x) === 'left' ? 'Left' : 'Right'} → ${p.end ? endWord(p.end) : '?'}`;
   const d = new Date(p.updated), today = d.toDateString() === new Date().toDateString();
   const when = today ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : d.toLocaleDateString([], { month: 'short', day: 'numeric' });
   return { line: [name === 'None' ? 'No attachment' : name, start, when].map((t) => t.replace(/ /g, '\u00a0')).join(' · '),
-    exact: p.launch ? `Start: ${startText(p.launch, b)}${other ? ` (${other})` : `\n${endText(p, b)}`}` : 'Open it, put the robot where it starts and press Set start here' };
+    exact: `Start: ${startText(at, b)}${p.launch ? '' : ' (the default)'}${other ? ` (${other})` : `\n${endText(p, b)}`}` };
 }
 let startInfoKey = '';
 function updateStartInfo() {
@@ -543,7 +549,7 @@ function updateStartInfo() {
   const key = JSON.stringify([store.current, own, world.startPose, attachmentKey(b.attachment), b.chassis, busy, p.end, (shelf.items || []).length]);
   if (key === startInfoKey) return;
   startInfoKey = key;
-  startInfo.textContent = `Start: ${startText(world.startPose)}${own ? '' : ' (the table\'s start)'}${own ? ` · ${endText(p, b)}` : ''} · Attachment: ${attachmentLabel(b)}`;
+  startInfo.textContent = `Start: ${startText(world.startPose)}${own ? '' : ' (the default)'}${world.season ? ` · ${endText(p, b)}` : ''} · Attachment: ${attachmentLabel(b)}`;
   setStartBtn.disabled = busy;
   clearStartBtn.hidden = !own;
   clearStartBtn.disabled = busy;
@@ -553,7 +559,7 @@ function updateStartInfo() {
 let runFrom = null;                    // the run going on, when its end will count
 function noteRunStart() {
   if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; persistWorkspace(); }
-  const p = currentProject(), o = p && p.launch;
+  const p = currentProject(), o = p && startOf(p);
   const turn = o ? Math.abs((((robot.heading - o.heading) % 360) + 540) % 360 - 180) : 0;
   const fits = o && world.season && (!o.board || o.board === 'season') && Math.hypot(robot.x - o.x, robot.y - o.y) < 1 && turn < 2
     && attachmentKey(robot.build.attachment) === attachmentKey(normalizeBuild(p.build || robot.build).attachment);
@@ -594,7 +600,7 @@ setStartBtn.addEventListener('click', () => {
   if (world.season && !scoring.fit().area) toast(`Start saved for "${currentProject().name}", but the robot and its attachment are not completely inside a launch area, so it could not launch there in a match.`, 'warn');
   else toast(`Start saved for "${currentProject().name}".`);
 });
-clearStartBtn.addEventListener('click', () => { if (setStart(null)) toast(`"${currentProject().name}" uses the table's start again.`); });
+clearStartBtn.addEventListener('click', () => { if (setStart(null)) toast(`"${currentProject().name}" uses the default start again.`); });
 startInfo.addEventListener('click', async () => {
   try { await navigator.clipboard.writeText(`${currentProject().name}\n${startInfo.textContent}`); toast('Copied for the run sheet.'); }
   catch { toast('Could not copy it. Copy it by hand instead.', 'warn'); }
