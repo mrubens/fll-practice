@@ -39,7 +39,7 @@ function saveStore() {
     if (saveFailing) { saveFailing = false; toast('Saving works again.'); }
     return true;
   } catch {
-    if (!saveFailing) { saveFailing = true; setTimeout(() => toast('This browser is not saving your projects (its storage is full or blocked). Use Save .llsp3 to keep your work.', 'error'), 0); }
+    if (!saveFailing) { saveFailing = true; setTimeout(() => toast('This browser is not saving your programs (its storage is full or blocked). Use Save .llsp3 to keep your work.', 'error'), 0); }
     return false;
   }
 }
@@ -526,17 +526,18 @@ workspace.addChangeListener((e) => {
   saveTimer = setTimeout(() => { saveTimer = null; persistWorkspace(); }, 400);
 });
 
-nameInput.addEventListener('change', () => {
-  const p = currentProject();
+function renameProject(id, name) {
+  const p = store.projects[id];
   if (!p) return;
-  p.name = nameInput.value.trim() || 'Untitled';
-  nameInput.value = p.name;
-  document.title = `${p.name} · FLL Practice`;
+  p.name = name.trim() || 'Untitled';
+  if (id === store.current) { nameInput.value = p.name; document.title = `${p.name} · FLL Practice`; }
+  matchBarKey = '';   // the match bar lists the names: draw it again
   saveStore();
-});
+}
+nameInput.addEventListener('change', () => renameProject(store.current, nameInput.value));
 
 $('#btnNew').addEventListener('click', async () => {
-  const name = await modal({ message: 'Name for the new project', defaultValue: `Project ${Object.keys(store.projects).length + 1}`, input: true, cancel: true });
+  const name = await modal({ message: 'Name for the new program', defaultValue: `Program ${Object.keys(store.projects).length + 1}`, input: true, cancel: true });
   if (name === null) return;
   const build = normalizeBuild(store.lastBuild || defaultBuild());   // the robot last used (the Training Camp robot at first)
   createProject(name.trim() || 'Untitled', emptyState(build), build);
@@ -552,26 +553,26 @@ $('#btnProjects').addEventListener('click', (e) => {
   }
 });
 // A click in a confirm dialog (gone by now) or inside the list keeps it open.
-document.addEventListener('click', (e) => { if (!panel.hidden && e.target.isConnected && !panel.contains(e.target)) panel.hidden = true; });
+document.addEventListener('click', (e) => { if (!panel.hidden && e.target.isConnected && !panel.contains(e.target) && !e.target.closest('.spike-modal-back')) panel.hidden = true; });
 let selecting = null;   // a Set of project ids while choosing several to delete, else null
 function deleteProjects(ids) {
   for (const id of ids) delete store.projects[id];
   if (!store.projects[store.current]) {
     const next = Object.values(store.projects).sort((a, b) => b.updated - a.updated)[0];
-    if (next) loadProject(next.id); else { const build = normalizeBuild(store.lastBuild || defaultBuild()); createProject('Project 1', emptyState(build), build); }
+    if (next) loadProject(next.id); else { const build = normalizeBuild(store.lastBuild || defaultBuild()); createProject('Program 1', emptyState(build), build); }
   }
   saveStore();
 }
 function renderProjects() {
   const list = Object.values(store.projects).sort((a, b) => b.updated - a.updated);
   const n = selecting ? selecting.size : 0;
-  panel.innerHTML = `<div class="proj-head"><h3>My projects</h3>${list.length > 1
+  panel.innerHTML = `<div class="proj-head"><h3>My programs</h3>${list.length > 1
     ? `<button type="button" class="tb sel-toggle">${selecting ? 'Done' : 'Select'}</button>` : ''}</div>`
     + list.map((p) => `
     <div class="proj${p.id === store.current ? ' current' : ''}${selecting?.has(p.id) ? ' picked' : ''}" data-id="${p.id}">
       ${selecting ? `<input type="checkbox" class="pick" aria-label="Select"${selecting.has(p.id) ? ' checked' : ''}>` : ''}
       <button type="button" class="open"><span class="pn"></span><span class="pd">${new Date(p.updated).toLocaleString()}</span></button>
-      ${selecting ? '' : '<button type="button" class="del" title="Delete this project">Delete</button>'}
+      ${selecting ? '' : '<button type="button" class="ren" title="Rename this program">Rename</button><button type="button" class="del" title="Delete this program">Delete</button>'}
     </div>`).join('')
     + (selecting
       ? `<div class="sel-bar"><button type="button" class="tb sel-all">${n === list.length ? 'Select none' : 'Select all'}</button>
@@ -581,7 +582,7 @@ function renderProjects() {
   panel.querySelector('.add-sample')?.addEventListener('click', () => {
     createProject(SAMPLE_NAME, structuredClone(SAMPLE_STATE), normalizeBuild({ ...PRESETS['training-camp'], preset: 'training-camp' }));
     panel.hidden = true;
-    toast(`Added ${SAMPLE_NAME} (My projects).`);
+    toast(`Added ${SAMPLE_NAME} (My programs).`);
   });
   panel.querySelector('.sel-all')?.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -592,10 +593,10 @@ function renderProjects() {
     e.stopPropagation();
     const names = list.filter((p) => selecting.has(p.id)).map((p) => p.name);
     const shown = names.length > 8 ? [...names.slice(0, 8), `and ${names.length - 8} more`] : names;
-    const ok = await modal({ message: `Delete ${names.length} project${names.length > 1 ? 's' : ''}? This cannot be undone.\n\n${shown.join('\n')}`, cancel: true });
+    const ok = await modal({ message: `Delete ${names.length} program${names.length > 1 ? 's' : ''}? This cannot be undone.\n\n${shown.join('\n')}`, cancel: true });
     if (!ok) return;
     deleteProjects([...selecting]);
-    toast(`Deleted ${names.length} project${names.length > 1 ? 's' : ''}.`);
+    toast(`Deleted ${names.length} program${names.length > 1 ? 's' : ''}.`);
     selecting = null;
     renderProjects();
   });
@@ -607,6 +608,13 @@ function renderProjects() {
       loadProject(id); panel.hidden = true;
     });
     row.querySelector('.pick')?.addEventListener('change', (e) => { e.target.checked ? selecting.add(id) : selecting.delete(id); renderProjects(); });
+    row.querySelector('.ren')?.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const name = await modal({ message: `New name for "${list[i].name}"`, defaultValue: list[i].name, input: true, cancel: true, okLabel: 'Rename' });
+      if (!name || !name.trim() || !store.projects[id]) return;
+      renameProject(id, name);
+      renderProjects();
+    });
     row.querySelector('.del')?.addEventListener('click', async (e) => {
       e.stopPropagation();
       const ok = await modal({ message: `Delete "${list[i].name}"? This cannot be undone.`, cancel: true });
@@ -623,7 +631,7 @@ $('#btnSave').addEventListener('click', async () => {
   persistWorkspace();
   try {
     const blob = await exportLlsp3(workspace, p.name, { build: robot.build, slot: p.slot || 0 });
-    const base = p.name.replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'Project';
+    const base = p.name.replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'Program';
     const downloads = window.claude && typeof window.claude.use === 'function' ? await window.claude.use('downloads') : null;
     if (downloads) {
       // Published (claude.ai) version: the viewer confirms the save. ".llsp3" may not be an allowed extension there.
@@ -894,7 +902,7 @@ clearHubBtn.addEventListener('click', async () => {
   const slot = hubSlot(), link = hubLink, last = store.hubSlots?.[link.name]?.[slot];
   try {
     const what = last ? `"${store.projects[last.id]?.name || last.name}", the last program sent there from this browser` : 'whatever program is there';
-    if (!await modal({ message: `Clear slot ${slot} of ${link.name}?\nThis deletes ${what}. Your projects in this browser stay.`, cancel: true, okLabel: 'Clear slot', careful: true })) return;
+    if (!await modal({ message: `Clear slot ${slot} of ${link.name}?\nThis deletes ${what}. My programs keeps its copies.`, cancel: true, okLabel: 'Clear slot', careful: true })) return;
     if (!link.connected) { toast('Hub disconnected: the slot was not cleared.', 'warn'); return; }
     if (await link.clearSlot(slot)) {
       ((store.hubSlots ||= {})[link.name] ||= {})[slot] = null;

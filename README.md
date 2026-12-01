@@ -29,7 +29,7 @@ Not affiliated with FIRST or the LEGO Group.
   move the attachment). Hover the mat to measure distances and angles from the robot.
 - **Practice tables.** Besides the season table: a line-following table, a Training Camp table, and a calibration
   strip ([calibration.html](calibration.html)) for checking distances and turns against the real robot.
-- **To the real robot.** Projects save in the browser and as `.llsp3` files the SPIKE App opens.
+- **To the real robot.** Programs save in the browser and as `.llsp3` files the SPIKE App opens.
 
 ## Getting a program onto the real robot
 
@@ -37,7 +37,7 @@ Not affiliated with FIRST or the LEGO Group.
    reliable way.
 2. **Connect hub**, then **Send to hub** (uploads and starts it) or **Save to hub** (uploads only, to run later from
    the hub's buttons) compile the program to SPIKE Python and upload it over Bluetooth to the chosen slot (Chrome or
-   Edge; not Safari or iPad). It asks before replacing another project from the same browser. **Clear slot** deletes
+   Edge; not Safari or iPad). It asks before replacing another program from the same browser. **Clear slot** deletes
    the program in the chosen slot from the hub. **Save to hub** and **Clear slot** haven't been tried on a physical hub
    yet. **Python** shows the generated code.
 

@@ -454,7 +454,7 @@ export function installDialogs() {
     back.className = 'spike-modal-back';
     back.innerHTML = `<div class="spike-modal" role="dialog" aria-modal="true">
       <p class="msg"></p>
-      ${opts.input ? '<input class="in" type="text" autocomplete="off" maxlength="40">' : ''}
+      ${opts.input ? '<input class="in" type="text" autocomplete="off" maxlength="60">' : ''}
       <div class="btns">${opts.cancel ? '<button type="button" class="cancel">Cancel</button>' : ''}<button type="button" class="ok">OK</button></div>
     </div>`;
     if (opts.okLabel) back.querySelector('.ok').textContent = opts.okLabel;
