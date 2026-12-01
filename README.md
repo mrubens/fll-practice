@@ -29,7 +29,8 @@ Not affiliated with FIRST or the LEGO Group.
   move the attachment). Hover the mat to measure distances and angles from the robot.
 - **Practice tables.** Besides the season table: a line-following table, a Training Camp table, and a calibration
   strip ([calibration.html](calibration.html)) for checking distances and turns against the real robot.
-- **To the real robot.** Programs save in the browser and as `.llsp3` files the SPIKE App opens.
+- **To the real robot.** Programs save in the browser and as `.llsp3` files the SPIKE App opens. **Set start
+  here** remembers where a program starts; that and its attachment are in the file and the My programs list.
 
 ## Getting a program onto the real robot
 

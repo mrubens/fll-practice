@@ -150,6 +150,7 @@ export async function exportLlsp3(workspace, name, extras = {}) {
   zip.file('scratch.sb3', sb3Data, { compression: 'DEFLATE' });
   zip.file('icon.svg', ICON_SVG, { compression: 'DEFLATE' });
   if (extras.build) zip.file('spikesim-build.json', JSON.stringify(extras.build), { compression: 'DEFLATE' });
+  if (extras.launch) zip.file('spikesim-start.json', JSON.stringify(extras.launch), { compression: 'DEFLATE' });
   return zip.generateAsync({ type: 'blob', mimeType: 'application/zip' });
 }
 
@@ -172,8 +173,17 @@ export async function importLlsp3(data) {
   let build = null;
   const buildFile = zip.file('spikesim-build.json');
   if (buildFile) { try { build = JSON.parse(await buildFile.async('string')); } catch { build = null; } }
+  // where the robot starts: only a pose that is on the table
+  let launch = null;
+  const startFile = zip.file('spikesim-start.json');
+  if (startFile) {
+    try {
+      const s = JSON.parse(await startFile.async('string'));
+      if ([s.x, s.y, s.heading].every(Number.isFinite) && Math.abs(s.x) <= 118.2 && Math.abs(s.y) <= 57.2) launch = { x: s.x, y: s.y, heading: s.heading, ...(typeof s.board === 'string' ? { board: s.board } : {}) };
+    } catch { launch = null; }
+  }
   const slot = Number.isInteger(manifest.slotIndex) && manifest.slotIndex >= 0 && manifest.slotIndex <= 19 ? manifest.slotIndex : 0;
-  return { name: manifest.name || 'Project', state, warnings, build, slot };
+  return { name: manifest.name || 'Project', state, warnings, build, slot, launch };
 }
 
 export function projectToState(project, warnings = []) {

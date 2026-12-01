@@ -9,7 +9,7 @@ import { exportLlsp3, importLlsp3 } from './llsp3.js';
 import { SAMPLE_STATE, SAMPLE_NAME, emptyState } from './sample.js';
 import { compile as compilePython } from './python.js';
 import { SpikeHub, isSupported as bleSupported } from './ble.js';
-import { PRESETS, defaultBuild, advancedBuild, normalizeBuild } from './build.js';
+import { PRESETS, defaultBuild, advancedBuild, normalizeBuild, geometryFor } from './build.js';
 import { TOOL_PRESETS, EXAMPLE_ARM } from './tools.js';
 import { parseLdr, loadLego } from './lego.js';
 import { partTemplates } from './lego3d.js';
@@ -270,7 +270,7 @@ function startMatch() {
   robot.homeTools();
   const equipment = placeEquipment(true);
   hub.matchLeft = MATCH_SECONDS;
-  replay.start = { kind: 'match', equipment };
+  replay.start = { kind: 'match', equipment, pose: { x: robot.x, y: robot.y, heading: robot.heading } };
   replay.snaps.clear();
   const res = relaunch();
   if (res) toast(res.inspection ? 'Match started. Equipment inspection passed: +20 pts, 6 precision tokens.' : `Match started. Inspection failed (${res.top > FIELD.heightLimit ? `the robot is ${res.top.toFixed(1)} cm tall, over the 30.5 cm limit` : 'robot not in one launch area'}): no bonus.`, res.inspection ? undefined : 'warn');
@@ -324,7 +324,7 @@ async function stepBack(toStart) {
   updateRunState();
   runtime.stop();
   world.resetObstacles(); scoring.reset(); sim.resetEffects();
-  if (start.kind === 'match') { robot.resetPose(); robot.homeTools(); placeEquipment(false, start.equipment); hub.matchLeft = MATCH_SECONDS; scoring.launch(); }
+  if (start.kind === 'match') { robot.resetPose(start.pose); robot.homeTools(); placeEquipment(false, start.equipment); hub.matchLeft = MATCH_SECONDS; scoring.launch(); }
   else { hub.matchLeft = null; robot.resetPose(start.pose); robot.setShaftAngles(start.shafts); if (start.equipment) placeEquipment(false, start.equipment); }
   runtime.setStepMode(true);
   runtime.start();
@@ -461,6 +461,71 @@ function updateMatchBar() {
   shelf.innerHTML = '<span>Attachment</span>' + items.map((it, i) => `<button type="button" data-i="${i}" class="${it.key === cur ? 'on' : ''}" ${busy ? 'disabled' : ''}>${it.name}</button>`).join('');
   shelf.items = items;
 }
+// ---------- where the program starts ----------
+const startInfo = $('#startInfo'), setStartBtn = $('#btnSetStart'), clearStartBtn = $('#btnClearStart');
+/** The program's own robot: an attachment swapped in during a match is not the program's. */
+function programBuild() { const p = currentProject(); return (inMatchNow() && p && p.build) || robot.build; }
+/**
+ * How to set the robot down at `pose`, as you would measure it on the real table: the gap from the nearest side wall
+ * and the nearest front or back wall to the closest point of the robot's base (not its attachment), and which way it
+ * faces.
+ */
+function startText(pose, build = robot.build) {
+  const fp = geometryFor(normalizeBuild(build)).footprint, h = pose.heading * Math.PI / 180, c = Math.cos(h), s = Math.sin(h);
+  const pts = [[fp.x0, fp.z0], [fp.x0, fp.z1], [fp.x1, fp.z0], [fp.x1, fp.z1]].map(([f, r]) => [pose.x + f * c - r * s, pose.y + f * s + r * c]);
+  const xs = pts.map((q) => q[0]), ys = pts.map((q) => q[1]);
+  const west = Math.min(...xs) + world.innerHalfW, east = world.innerHalfW - Math.max(...xs);
+  const north = Math.min(...ys) + world.innerHalfH, south = world.innerHalfH - Math.max(...ys);
+  const gap = (v, wall) => (v < 0.15 ? `against the ${wall} wall` : `${v.toFixed(1)} cm from the ${wall} wall`);
+  const a = ((pose.heading % 360) + 360) % 360, k = Math.round(a / 90), off = Math.round(a - k * 90);
+  const dir = ['east', 'south', 'west', 'north'][k % 4];
+  const facing = off ? `facing ${Math.abs(off)}° ${off > 0 ? 'right' : 'left'} of ${dir}` : `facing ${dir}`;
+  return `${west <= east ? gap(west, 'west') : gap(east, 'east')}, ${south <= north ? gap(south, 'south') : gap(north, 'north')}, ${facing}`;
+}
+/** A build's attachment by the name the shelf shows it under. */
+function attachmentLabel(build) {
+  const b = normalizeBuild(build), k = attachmentKey(b.attachment);
+  return ((b.chassis || 'driving-base') === robot.build.chassis && (shelf.items || []).find((it) => it.key === k)?.name) || attachmentName(b.attachment, b.chassis);
+}
+/** A program's attachment and start, for the My programs list. */
+function programSetup(p) {
+  const b = p.build || store.lastBuild || defaultBuild(), on = p.launch && p.launch.board;
+  return [attachmentLabel(b) === 'None' ? 'No attachment' : `Attachment: ${attachmentLabel(b)}`,
+    `Start: ${p.launch ? startText(p.launch, b) + (on && on !== 'season' ? ` (${(boardById(on) || {}).name || on})` : '') : "the table's start"}`];
+}
+let startInfoKey = '';
+function updateStartInfo() {
+  const p = currentProject();
+  if (!p || !world.matReady) return;
+  const own = world._ownStart(), b = programBuild(), busy = runtime.running || replay.active;
+  const key = JSON.stringify([store.current, own, world.startPose, attachmentKey(b.attachment), b.chassis, busy, (shelf.items || []).length]);
+  if (key === startInfoKey) return;
+  startInfoKey = key;
+  startInfo.textContent = `Start: ${startText(world.startPose)}${own ? '' : ' (the table\'s start)'} · Attachment: ${attachmentLabel(b)}`;
+  setStartBtn.disabled = busy;
+  clearStartBtn.hidden = !own;
+  clearStartBtn.disabled = busy;
+}
+function setStart(pose) {
+  const p = currentProject();
+  if (!p || runtime.running || replay.active) return false;
+  p.launch = pose;
+  p.updated = Date.now();
+  world.setLaunchOverride(pose);
+  saveStore();
+  return true;
+}
+setStartBtn.addEventListener('click', () => {
+  const r = (v) => Math.round(v * 100) / 100;
+  if (!setStart({ x: r(robot.x), y: r(robot.y), heading: r(((robot.heading % 360) + 540) % 360 - 180), board: (world.board && world.board.id) || 'season' })) return;
+  if (world.season && !scoring.fit().area) toast(`Start saved for "${currentProject().name}", but the robot and its attachment are not completely inside a launch area, so it could not launch there in a match.`, 'warn');
+  else toast(`Start saved for "${currentProject().name}".`);
+});
+clearStartBtn.addEventListener('click', () => { if (setStart(null)) toast(`"${currentProject().name}" uses the table's start again.`); });
+startInfo.addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText(`${currentProject().name}\n${startInfo.textContent}`); toast('Copied for the run sheet.'); }
+  catch { toast('Could not copy it. Copy it by hand instead.', 'warn'); }
+});
 nextRun.addEventListener('change', () => {
   if (runtime.running || replay.active) return;
   loadProject(nextRun.value);                        // its program, its robot and attachment, the robot on its start spot
@@ -571,7 +636,7 @@ function renderProjects() {
     + list.map((p) => `
     <div class="proj${p.id === store.current ? ' current' : ''}${selecting?.has(p.id) ? ' picked' : ''}" data-id="${p.id}">
       ${selecting ? `<input type="checkbox" class="pick" aria-label="Select"${selecting.has(p.id) ? ' checked' : ''}>` : ''}
-      <button type="button" class="open"><span class="pn"></span><span class="pd">${new Date(p.updated).toLocaleString()}</span></button>
+      <button type="button" class="open"><span class="pn"></span><span class="pa"></span><span class="ps"></span><span class="pd">${new Date(p.updated).toLocaleString()}</span></button>
       ${selecting ? '' : '<button type="button" class="ren" title="Rename this program">Rename</button><button type="button" class="del" title="Delete this program">Delete</button>'}
     </div>`).join('')
     + (selecting
@@ -603,6 +668,7 @@ function renderProjects() {
   panel.querySelectorAll('.proj').forEach((row, i) => {
     const id = row.dataset.id;
     row.querySelector('.pn').textContent = list[i].name;
+    [row.querySelector('.pa').textContent, row.querySelector('.ps').textContent] = programSetup(list[i]);
     row.querySelector('.open').addEventListener('click', (e) => {
       if (selecting) { e.stopPropagation(); selecting.has(id) ? selecting.delete(id) : selecting.add(id); renderProjects(); return; }
       loadProject(id); panel.hidden = true;
@@ -630,7 +696,7 @@ $('#btnSave').addEventListener('click', async () => {
   const p = currentProject();
   persistWorkspace();
   try {
-    const blob = await exportLlsp3(workspace, p.name, { build: robot.build, slot: p.slot || 0 });
+    const blob = await exportLlsp3(workspace, p.name, { build: programBuild(), slot: p.slot || 0, launch: p.launch });
     const base = p.name.replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'Program';
     const downloads = window.claude && typeof window.claude.use === 'function' ? await window.claude.use('downloads') : null;
     if (downloads) {
@@ -667,8 +733,8 @@ document.addEventListener('drop', (e) => { e.preventDefault(); const f = e.dataT
 
 async function openFile(file) {
   try {
-    const { name, state, warnings, build, slot } = await importLlsp3(await file.arrayBuffer());
-    createProject(name || file.name.replace(/\.llsp3$/i, ''), state, build);
+    const { name, state, warnings, build, slot, launch } = await importLlsp3(await file.arrayBuffer());
+    createProject(name || file.name.replace(/\.llsp3$/i, ''), state, build, launch);
     currentProject().slot = slot; saveStore(); syncSlot();
     if (warnings.length) toast(warnings.slice(0, 3).join(' '), 'warn');
     else toast(`Opened ${file.name}`);
@@ -1094,6 +1160,7 @@ async function frame(now) {
   hub.update(now);
   updateCalReadout();
   updateMatchBar();
+  updateStartInfo();
   // once the field has drawn, the robot builder's parts box loads in the background, part by part
   if (!partsPrefetch && (performance.now() > 30000 || (world.matReady && world.obstacles.every((o) => !o.model || o.hasModel)))) {
     partsPrefetch = true;
@@ -1144,4 +1211,4 @@ async function fastRun(maxSeconds = 600) {
   replay.active = false; sim.render(); updateRunState();
   return { steps, seconds: +(steps / 200).toFixed(1), score: scoring.score, met: Object.entries(scoring.state).filter(([, v]) => v.met).map(([k]) => k) };
 }
-window.spikeApp = { workspace, robot, world, runtime, sim, hub, store, scoring, modelCard, fastRun, compilePython: () => compilePython(workspace, { ...robot.config, calibration: robot.geom.calibration, hub: robot.build.hub }), exportLlsp3: (name) => exportLlsp3(workspace, name || currentProject().name, { build: robot.build, slot: hubSlot() }), importLlsp3, loadProject, createProject };
+window.spikeApp = { workspace, robot, world, runtime, sim, hub, store, scoring, modelCard, fastRun, compilePython: () => compilePython(workspace, { ...robot.config, calibration: robot.geom.calibration, hub: robot.build.hub }), exportLlsp3: (name) => exportLlsp3(workspace, name || currentProject().name, { build: programBuild(), slot: hubSlot(), launch: currentProject().launch }), importLlsp3, loadProject, createProject };

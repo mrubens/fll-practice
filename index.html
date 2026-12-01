@@ -66,7 +66,9 @@
       <div id="view3d"></div>
       <div class="view-tools">
         <button type="button" id="btnLaunch" class="vt launch" title="A match like the competition">Start match</button>
-        <button type="button" id="btnResetPos" class="vt" title="Put the robot back in the start box">Reset position</button>
+        <button type="button" id="btnResetPos" class="vt" title="Put the robot back where this program starts">Reset position</button>
+        <button type="button" id="btnSetStart" class="vt" title="Remember where the robot is now, and which way it faces, as this program's start">Set start here</button>
+        <button type="button" id="btnClearStart" class="vt" title="Forget this program's own start and use the table's" hidden>Clear start</button>
         <span class="match-bar" id="matchBar" hidden>
           <label class="vt">Program <select id="nextRun" title="The program to run (in a match, each run can start a different one)"></select></label>
           <span class="shelf vt" id="shelf" role="group" aria-label="Attachment"></span>
@@ -75,6 +77,7 @@
         <select id="boardSelect" class="vt" title="Which table to practice on"></select>
         <a id="btnGuide" class="vt" href="calibration.html" target="_blank" rel="noopener" title="How to tape this table onto the floor, the tests to run and a sheet to write the results on" hidden>How to build it</a>
         <button type="button" class="score-chip" id="scoreChip" title="Points so far. Click for the whole sheet."><b class="pts">0 pts</b></button>
+        <button type="button" id="startInfo" class="start-info" title="Where to set the robot down, measured to its base (not the attachment), and which attachment to use. Click to copy it for the run sheet."></button>
       </div>
       <div class="score-sheet" id="scoreSheet" hidden></div>
       <div class="model-card" id="modelCard" hidden></div>

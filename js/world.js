@@ -140,10 +140,15 @@ export class World {
     this.listeners.forEach((fn) => fn('season'));
   }
 
-  /** A project's own launch pose (where its program expects to start), or the table's. */
+  /** A project's own launch pose (where its program expects to start), or the table's. A pose with a `board` is for that table only. */
   setLaunchOverride(pose) {
-    this.launchOverride = pose ? { x: +pose.x, y: +pose.y, heading: +pose.heading || 0 } : null;
-    this.startPose = this.launchOverride || this.tableStart || this.startPose;
+    this.launchOverride = pose ? { x: +pose.x, y: +pose.y, heading: +pose.heading || 0, ...(pose.board ? { board: pose.board } : {}) } : null;
+    this.startPose = this._ownStart() || this.tableStart || this.startPose;
+  }
+  /** The project's launch pose, when it is for the table that is up. */
+  _ownStart() {
+    const o = this.launchOverride;
+    return o && (!o.board || o.board === ((this.board && this.board.id) || 'season')) ? { x: o.x, y: o.y, heading: o.heading } : null;
   }
 
   /** Switch tables: the season setup from its file, or a drawn board (see boards.js). */
@@ -155,7 +160,7 @@ export class World {
     this.obstacles = (board.obstacles || []).map((o, i) => ({ id: o.id || `object${i}`, x: +o.x, y: +o.y, w: +o.w || 10, d: +o.d || 10, h: +o.h || 10, color: o.color || '#B8C0CC', movable: o.movable !== false, x0: +o.x, y0: +o.y, model: o.model || null, modelPose: o.modelPose || null, label: o.label }));
     this.startPose = { ...board.start };
     this.tableStart = { ...board.start };
-    if (this.launchOverride) this.startPose = { ...this.launchOverride };
+    this.startPose = this._ownStart() || this.startPose;
     this.season = null;
     if (this.physics) this.physics.rebuildWorld();   // a fresh world: how the pieces settle must not depend on what came before
     this.listeners.forEach((fn) => fn('mat'));
@@ -173,7 +178,7 @@ export class World {
     if (cfg.mat) await this.loadMatImage(cfg.mat);
     if (cfg.launch) this.startPose = { x: Number(cfg.launch.x) || 0, y: Number(cfg.launch.y) || 0, heading: Number(cfg.launch.heading) || 0 };
     this.tableStart = { ...this.startPose };
-    if (this.launchOverride) this.startPose = { ...this.launchOverride };
+    this.startPose = this._ownStart() || this.startPose;
     if (Array.isArray(cfg.obstacles)) {
       this.obstacles = cfg.obstacles.map((o, i) => ({ id: o.id || `model${i}`, x: +o.x, y: +o.y, w: +o.w || 10, d: +o.d || 10, h: +o.h || 10, color: o.color || '#B8C0CC', movable: o.movable !== false, x0: +o.x, y0: +o.y, model: o.model || null, modelPose: o.modelPose || null, label: o.label }));
     }
