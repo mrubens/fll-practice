@@ -104,12 +104,18 @@ select.vt { cursor: pointer; color: var(--fg); }
 /* the program to run and the attachment shelf, in the view tools row */
 .match-bar { display: contents; }
 .match-bar[hidden] { display: none; }
-.match-bar label.vt { display: flex; align-items: center; gap: 6px; padding: 2px 4px 2px 9px; }
-.match-bar select { font: inherit; font-weight: 700; border: 0; background: transparent; max-width: 200px; color: var(--fg); }
+.prog-pick { position: relative; z-index: 8; }
+.prog-pick .vt { display: flex; align-items: center; gap: 6px; max-width: 280px; cursor: pointer; }
+.prog-pick .vt:disabled { opacity: .5; cursor: default; }
+.prog-pick .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prog-pick .what { color: var(--muted); white-space: nowrap; }
+.prog-pick .caret { flex: none; width: 6px; height: 6px; border-right: 2px solid; border-bottom: 2px solid; transform: translateY(-2px) rotate(45deg); }
+.prog-pick .popover { right: auto; left: 0; width: min(320px, 80vw); }
+.prog-pick .popover .open { width: 100%; }
 .shelf.vt { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; padding: 2px 4px 2px 9px; }
 .shelf button { font: inherit; font-weight: 700; font-size: 12px; border: 1px solid rgba(30,36,48,.15); background: #fff; border-radius: 7px; padding: 2px 8px; cursor: pointer; }
 .shelf button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
-.shelf button:disabled, .match-bar select:disabled { opacity: .5; cursor: default; }
+.shelf button:disabled { opacity: .5; cursor: default; }
 .start-info { order: 9; font: inherit; font-size: 12px; font-weight: 700; text-align: left; border: 0; border-radius: 8px; padding: 4px 9px; background: rgba(30,36,48,.82); color: #fff; cursor: pointer; }
 .start-info:empty { display: none; }
 .mat-readout { position: absolute; left: 10px; top: 92px; z-index: 4; pointer-events: none; background: rgba(30,36,48,.82); color: #fff; border-radius: 8px; padding: 5px 9px; font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.35; backdrop-filter: blur(4px); }

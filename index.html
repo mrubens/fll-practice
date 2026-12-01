@@ -70,7 +70,10 @@
         <button type="button" id="btnSetStart" class="vt" title="Remember where the robot is now, and which way it faces, as this program's start">Set start here</button>
         <button type="button" id="btnClearStart" class="vt" title="Forget this program's own start and use the table's" hidden>Clear start</button>
         <span class="match-bar" id="matchBar" hidden>
-          <label class="vt">Program <select id="nextRun" title="The program to run (in a match, each run can start a different one)"></select></label>
+          <span class="prog-pick">
+            <button type="button" id="nextRun" class="vt" aria-haspopup="true" aria-expanded="false" title="The program to run (in a match, each run can start a different one)"><span class="what">Program</span> <b class="name"></b> <span class="caret" aria-hidden="true"></span></button>
+            <div id="nextRunPanel" class="popover" hidden></div>
+          </span>
           <span class="shelf vt" id="shelf" role="group" aria-label="Attachment"></span>
         </span>
         <button type="button" id="btnFollow" class="vt" title="Camera follows the robot">Follow</button>

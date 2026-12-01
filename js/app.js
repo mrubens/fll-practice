@@ -408,7 +408,7 @@ const byName = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true
 function currentProject() { return store.projects[store.current]; }
 
 // ---------- a match like the real one: a different program each run, attachments swapped in home ----------
-const matchBar = $('#matchBar'), nextRun = $('#nextRun'), shelf = $('#shelf');
+const matchBar = $('#matchBar'), nextRun = $('#nextRun'), nextRunPanel = $('#nextRunPanel'), shelf = $('#shelf');
 const MODULE_NAMES = { none: 'None', arm: 'Arm', plow: 'Dozer blade', basket: 'Basket', sweeper: 'Sweeper', scoop: 'Side scoop', lift: 'Forklift' };
 const partKeys = (ldr) => new Set(parseLdr(ldr || '').map((q) => q.f + '@' + q.p.map((v) => Math.round(v)).join(',')));
 /** A short name for an attachment: the built-in's, the ready-made tools it is made of, or "My own". */
@@ -489,11 +489,10 @@ function updateMatchBar() {
   launchBtn.classList.toggle('ending', inMatch);
   matchBar.hidden = !show;
   if (!show) return;
-  matchBar.querySelector('label').firstChild.textContent = inMatch ? 'Next run ' : 'Program ';
-  const list = Object.values(store.projects).sort(byName);
-  nextRun.innerHTML = list.map((p) => `<option value="${p.id}">${p.name.replace(/[<&]/g, (c) => (c === '<' ? '&lt;' : '&amp;'))}</option>`).join('');
-  nextRun.value = store.current;
+  nextRun.querySelector('.what').textContent = inMatch ? 'Next run' : 'Program';
+  nextRun.querySelector('.name').textContent = currentProject().name;
   nextRun.disabled = busy;
+  if (busy) closeNextRun(); else if (!nextRunPanel.hidden) renderNextRun();
   const cur = attachmentKey(robot.build.attachment);
   const items = shelfItems();
   shelf.innerHTML = '<span>Attachment</span>' + items.map((it, i) => `<button type="button" data-i="${i}" class="${it.key === cur ? 'on' : ''}" ${busy ? 'disabled' : ''}>${it.name}</button>`).join('');
@@ -540,6 +539,12 @@ function programSetup(p) {
   const when = today ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : d.toLocaleDateString([], { month: 'short', day: 'numeric' });
   return { line: [name === 'None' ? 'No attachment' : name, start, when].map((t) => t.replace(/ /g, '\u00a0')).join(' · '),
     exact: `Start: ${startText(at, b)}${p.launch ? '' : ' (the default)'}${other ? ` (${other})` : `\n${endText(p, b)}`}` };
+}
+function fillProgramRow(row, p) {
+  const setup = programSetup(p);
+  row.querySelector('.pn').textContent = p.name;
+  row.querySelector('.pd').textContent = setup.line;
+  row.querySelector('.open').title = setup.exact;
 }
 let startInfoKey = '';
 function updateStartInfo() {
@@ -605,15 +610,41 @@ startInfo.addEventListener('click', async () => {
   try { await navigator.clipboard.writeText(`${currentProject().name}\n${startInfo.textContent}`); toast('Copied for the run sheet.'); }
   catch { toast('Could not copy it. Copy it by hand instead.', 'warn'); }
 });
-nextRun.addEventListener('change', () => {
+function pickProgram(id) {
   if (runtime.running || replay.active) return;
-  loadProject(nextRun.value);                        // its program, its robot and attachment, the robot on its start spot
+  loadProject(id);                        // its program, its robot and attachment, the robot on its start spot
   replay.start = null; replay.snaps.clear(); updateRunState();   // step back can't cross a program change
   if (!scoring.match.launched || scoring.match.ended) return;
   if (!scoring.mayUse(homeSide(world.startPose.x))) return;      // it was told why the robot was not moved there
   if (!scoring.fit().area) toast('Put the robot in a launch area before the next launch.', 'warn');
   else toast(`Next run: ${currentProject().name}. Press Run to launch it.`);
+}
+/** The program picker over the field: the programs as My programs lists them, to open one (nothing to rename or delete). */
+function renderNextRun() {
+  const list = Object.values(store.projects).sort(byName);
+  nextRunPanel.innerHTML = list.map((p) => `<div class="proj${p.id === store.current ? ' current' : ''}" data-id="${p.id}"><button type="button" class="open"><span class="pn"></span><span class="pd"></span></button></div>`).join('');
+  nextRunPanel.querySelectorAll('.proj').forEach((row, i) => fillProgramRow(row, list[i]));
+}
+function closeNextRun() { nextRunPanel.hidden = true; nextRun.setAttribute('aria-expanded', 'false'); }
+nextRun.addEventListener('click', () => {
+  if (!nextRunPanel.hidden) { closeNextRun(); return; }
+  renderNextRun();
+  nextRunPanel.hidden = false;
+  nextRun.setAttribute('aria-expanded', 'true');
+  // keep it inside the field's pane
+  nextRunPanel.style.left = '0';
+  const pane = $('.simpane').getBoundingClientRect(), box = nextRunPanel.getBoundingClientRect();
+  nextRunPanel.style.maxHeight = `${Math.max(140, pane.bottom - box.top - 12)}px`;
+  nextRunPanel.style.left = `${Math.max(pane.left + 8 - box.left, Math.min(0, pane.right - 8 - box.right))}px`;
 });
+nextRunPanel.addEventListener('click', (e) => {
+  const row = e.target.closest('.proj');
+  if (!row) return;
+  closeNextRun();
+  if (row.dataset.id !== store.current) pickProgram(row.dataset.id);
+});
+document.addEventListener('pointerdown', (e) => { if (!nextRunPanel.hidden && !e.target.closest('.prog-pick')) closeNextRun(); }, true);
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !nextRunPanel.hidden) { closeNextRun(); nextRun.focus(); } });
 shelf.addEventListener('click', (e) => {
   const b = e.target.closest('button[data-i]');
   if (!b || runtime.running || replay.active) return;
@@ -769,10 +800,7 @@ function renderProjects() {
   });
   panel.querySelectorAll('.proj').forEach((row, i) => {
     const id = row.dataset.id;
-    row.querySelector('.pn').textContent = list[i].name;
-    const setup = programSetup(list[i]);
-    row.querySelector('.pd').textContent = setup.line;
-    row.querySelector('.open').title = setup.exact;
+    fillProgramRow(row, list[i]);
     row.querySelector('.open').addEventListener('click', (e) => {
       if (selecting) { e.stopPropagation(); selecting.has(id) ? selecting.delete(id) : selecting.add(id); renderProjects(); return; }
       loadProject(id); panel.hidden = true;
