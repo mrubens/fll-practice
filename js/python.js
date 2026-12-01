@@ -263,7 +263,17 @@ export function compileToPython(workspace, robotConfig) {
     `\nstate['cm_per_rot'] = ${Number(cfg.calibration) || 17.5}\n` +
     (cfg.hub === 'upright' ? `# Hub mounted upright: pick the face pointing up, e.g. motion_sensor.set_yaw_face(motion_sensor.FRONT)\n` : '') +
     '';
-  const footer = tasks.length ? `\nrunloop.run(${tasks.map((t) => t + '()').join(', ')})\n` : '\n# No "when ..." hat blocks found.\n';
+  // the simulator starts every run with yaw and timer at 0; the hub keeps its last yaw (through the robot being carried
+  // and turned between runs), so a program resets it. The wait is for the reading to follow, 0.3 s at the most.
+  const start = `
+# start like the simulator: yaw and timer at 0
+motion_sensor.reset_yaw(0)
+_t = time.ticks_ms()
+while abs(yaw()) > 1 and time.ticks_diff(time.ticks_ms(), _t) < 300:
+    time.sleep_ms(10)
+state['timer'] = time.ticks_ms()
+`;
+  const footer = tasks.length ? `${start}\nrunloop.run(${tasks.map((t) => t + '()').join(', ')})\n` : '\n# No "when ..." hat blocks found.\n';
   return { code: header + '\n' + myBlockDefs.concat(out).join('\n\n') + '\n' + footer, warnings: [...warnings] };
 }
 
