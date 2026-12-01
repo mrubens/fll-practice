@@ -2,7 +2,7 @@
 // Robot Game Rulebook does. Mission points are "what you would get if the match ended now"; a launched match
 // adds the equipment-inspection bonus and the precision tokens, and freezes everything when 2:30 is up.
 import { MISSIONS } from './missions.js';
-import { FIELD, inLaunchArea, inHome, outlineInLaunchArea, outlineInHome } from './mechanisms.js';
+import { FIELD, inLaunchArea, inHome, homeSide, outlineInLaunchArea, outlineInHome } from './mechanisms.js';
 
 const DEG = Math.PI / 180;
 
@@ -33,7 +33,7 @@ export class Scoring {
     for (const m of MISSIONS) for (const t of m.tasks) this.state[m.id + '.' + t.id] = { met: false, everMet: false, count: 0 };
     this.flags = {};
     this.missionPoints = {};
-    this.match = { launched: false, ended: false, tokens: FIELD.tokens.start, inspection: 0, interruptions: 0, final: null };
+    this.match = { launched: false, ended: false, tokens: FIELD.tokens.start, inspection: 0, interruptions: 0, final: null, allowed: null, gear: {} };
     this.score = 0;
     this.primed = false;     // the first evaluation after a reset is the baseline: no "done" fanfare for what is met at the start
     this.emit({ type: 'reset' });
@@ -48,6 +48,7 @@ export class Scoring {
       this.match.launched = true;
       this.match.inspection = area && top <= FIELD.heightLimit ? FIELD.inspectionBonus : 0;
     }
+    this.match.allowed = null;       // out on its own again: where it may go next is settled when it is next touched
     this.recompute();
     return { area, top, inspection: this.match.inspection };
   }
@@ -60,13 +61,28 @@ export class Scoring {
     return { area: outlineInLaunchArea(ol.pts), top: ol.top, home: outlineInHome(ol.pts) };
   }
 
+  /**
+   * The technicians' first touch since the launch (rules 13 and 15): it settles which home the robot may be launched
+   * from next, and outside home it costs a precision token. In home, it stays on that side; partly outside, it goes
+   * back to that side; completely outside, it may go to either. Returns true (outside), false (in home), or null when
+   * there was nothing to settle.
+   */
   interrupt() {
-    if (!this.match.launched || this.match.ended) return null;
-    // the robot (or anything it carries) even partly outside home costs a token
+    const m = this.match;
+    if (!m.launched || m.ended || m.allowed) return null;
+    const ol = this.world.physics && this.world.physics.robotOutline(), r = this.robot;
     const outside = !this.fit().home;
-    if (outside && this.match.tokens > 0) { this.match.tokens--; this.match.interruptions++; this.recompute(); this.emit({ type: 'token', tokens: this.match.tokens }); }
+    // the outline is the corners of its boxes: the points between them too, for a robot just over a home's edge
+    const pts = ol ? ol.pts.concat(ol.pts.slice(1).map((q, i) => [(q[0] + ol.pts[i][0]) / 2, (q[1] + ol.pts[i][1]) / 2])) : [[r.x, r.y]];
+    const within = pts.filter(([x, y]) => inHome(x, y));
+    m.allowed = !outside ? homeSide(r.x) : within.length ? homeSide(within[0][0]) : 'both';
+    if (outside && m.tokens > 0) { m.tokens--; m.interruptions++; this.recompute(); this.emit({ type: 'token', tokens: m.tokens, allowed: m.allowed }); }
     return outside;
   }
+  /** The robot was set down: one that could go to either home stays in the one it was put in. */
+  placed() { const r = this.robot; if (this.match.allowed === 'both' && inHome(r.x, r.y)) this.match.allowed = homeSide(r.x); }
+  /** Whether the rules let the robot be set down in the home on this side (after interrupt()). */
+  mayUse(side) { return !this.match.launched || this.match.ended || !this.match.allowed || this.match.allowed === 'both' || this.match.allowed === side; }
 
   /** 2:30 is up: freeze the sheet, applying the no-equipment constraint. */
   endMatch() {

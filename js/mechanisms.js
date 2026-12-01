@@ -39,6 +39,8 @@ export function inLaunchArea(x, y, margin = 0) {
 export function inHome(x, y) {
   return !!inLaunchArea(x, y) || Math.abs(x) > FIELD.homeStripX;
 }
+/** Which of the two homes a point is in or nearer to. */
+export const homeSide = (x) => (x < 0 ? 'left' : 'right');
 /** The launch area the whole outline (points on the mat, sim cm) fits in completely, or null. */
 export function outlineInLaunchArea(pts) {
   return FIELD.launch.find((a) => pts.every(([x, y]) => Math.hypot(x - a.cx, y - a.cy) <= a.r && y <= a.cy + 0.01)) || null;

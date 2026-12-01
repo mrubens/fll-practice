@@ -17,7 +17,7 @@ import { demoBuild } from './demos.js';
 import { Scoring } from './scoring.js';
 import { BOARDS, boardById } from './boards.js';
 import { MISSIONS } from './missions.js';
-import { EQUIPMENT_PIECES, FIELD, FIELD_SEEDS, inHome } from './mechanisms.js';
+import { EQUIPMENT_PIECES, FIELD, FIELD_SEEDS, inHome, homeSide } from './mechanisms.js';
 import { ModelCard } from './missionsui.js';
 import { AttachmentBuilder } from './legobuilder.js';
 
@@ -131,7 +131,7 @@ runtime.onPause = () => { setTimeout(() => { if (runtime.running && runtime.paus
 scoring.on((ev) => {
   if (replay.active) return;
   if (ev.type === 'done') { sim.celebrate(ev.obstacle); toast(`${ev.mission.id} ${ev.mission.name}: ${ev.task.label}`); }
-  if (ev.type === 'token') toast(`Robot interrupted outside home: one precision token lost (${ev.tokens} left).`, 'warn');
+  if (ev.type === 'token') toast(`Robot interrupted outside home: one precision token lost (${ev.tokens} left). ${ev.allowed === 'both' ? 'It may go to either home.' : `It goes back to the ${ev.allowed} home.`}`, 'warn');
   if (ev.type === 'end') toast(`Match over. Final score: ${ev.score} pts.`);
 });
 // M04's nest: since FIRST's update 01 the leaves are shuffled before each match and teams are not told where the
@@ -177,7 +177,15 @@ sim.onMatPoint = (p) => {
 };
 // dragging the keystone species with the mouse (between runs): set it down on the robot, in a carrier, anywhere
 let dropSettle = 0;            // after a drop the referee watches for two seconds, so a keystone set on M13 by hand scores
-sim.onDragLoose = (oid, name, pos) => { if (world.physics) world.physics.dragPiece(oid, name, pos); if (pos) handsUsed(); else dropSettle = 2; };
+let looseSide = null;                  // the side a piece was picked up on, while it is being carried during a match
+sim.onDragLoose = (oid, name, pos) => {
+  if (!pos) looseSide = null;
+  else if (inMatchNow()) {              // rule 13: nothing is handed from one home to the other
+    looseSide ||= homeSide((oid ? world.physics?.loosePiece(oid, name) : world.physics?.equipmentPoses()[name])?.x ?? pos.x);
+    if (homeSide(pos.x) !== looseSide) return;
+  }
+  if (world.physics) world.physics.dragPiece(oid, name, pos); if (pos) handsUsed(); else dropSettle = 2;
+};
 sim.onDragEquipment = (id, pos) => sim.onDragLoose(null, id, pos);
 // Hands on the field. In a match only what the rules allow: a seed that is loose and completely in home, with the
 // robot stopped. In free practice anything, even while a program runs: a seed anywhere (off its model too), and any
@@ -250,12 +258,38 @@ function equipmentNow() {
 
 /** A launch under match rules: the robot must be completely inside a launch area. */
 function relaunch() {
-  const r = robot;
-  if (!scoring.fit().area) { toast('To launch, the robot and its attachments must be completely inside a launch area (the quarter circles in home).', 'warn'); return false; }
+  const { area } = scoring.fit();
+  if (!area) { toast('To launch, the robot and its attachments must be completely inside a launch area (the quarter circles in home).', 'warn'); return false; }
+  scoring.interrupt();              // in home when it is launched again without having been moved
+  if (!scoring.mayUse(area.id)) { toast(`${sideRule()} Put it back in the ${scoring.match.allowed} home to launch.`, 'warn'); return false; }
   const res = scoring.launch();
   hub.ensureAudio();
   runtime.start();
   return res;
+}
+
+/** Rule 13, as a sentence for a toast. */
+function sideRule(what = 'the robot') { return `Rule 13: ${what} can't be carried from one home to the other.`; }
+// The robot moved by hand during a match: picking it up settles where it may go, and the other home is refused.
+let liftedFrom = null;
+sim.onRobotLift = () => { liftedFrom = { x: robot.x, y: robot.y, heading: robot.heading }; if (inMatchNow()) scoring.interrupt(); };
+sim.onRobotSet = () => {
+  const from = liftedFrom; liftedFrom = null;
+  if (!from || !inMatchNow() || !inHome(robot.x, robot.y)) return;
+  if (scoring.mayUse(homeSide(robot.x))) { scoring.placed(); return; }
+  robot.setPose(from.x, from.y, from.heading);
+  toast(`${sideRule()} It goes in the ${scoring.match.allowed} home.`, 'warn');
+};
+/**
+ * During a match, an attachment stays in the home where it was taken off: whether `attachment` can go on the robot in
+ * the home on `side`. Put on, the one it replaces is left there.
+ */
+function gearHere(attachment, side) { const at = scoring.match.gear[attachmentKey(attachment)]; return !attachment || attachment.module === 'none' || !at || at === side; }
+function swapGear(attachment, side) {
+  const old = robot.build.attachment, k = attachmentKey(attachment);
+  if (attachmentKey(old) === k) return;
+  if (old && old.module !== 'none') scoring.match.gear[attachmentKey(old)] = side;
+  delete scoring.match.gear[k];      // on the robot now: it goes where the robot goes
 }
 
 /** Start a whole match: fresh field, equipment in home, inspection, 2:30 on the clock. */
@@ -283,7 +317,7 @@ function stopRun() {
   runtime.stop();
   if (wasRunning && scoring.match.launched && !scoring.match.ended && hub.matchLeft > 0) {
     const outside = scoring.interrupt();
-    if (outside === false) toast('Robot interrupted in home: no token lost. Drag it into a launch area and launch again.');
+    if (outside === false) toast(`Robot interrupted in home: no token lost. Launch it again from the ${scoring.match.allowed} home.`);
   }
 }
 
@@ -487,11 +521,15 @@ function attachmentLabel(build) {
   const b = normalizeBuild(build), k = attachmentKey(b.attachment);
   return ((b.chassis || 'driving-base') === robot.build.chassis && (shelf.items || []).find((it) => it.key === k)?.name) || attachmentName(b.attachment, b.chassis);
 }
-/** A program's attachment and start, for the My programs list. */
+/** A program's attachment, the side it starts on and when it last changed, for the My programs list; and its exact start. */
 function programSetup(p) {
-  const b = p.build || store.lastBuild || defaultBuild(), on = p.launch && p.launch.board;
-  return [attachmentLabel(b) === 'None' ? 'No attachment' : `Attachment: ${attachmentLabel(b)}`,
-    `Start: ${p.launch ? startText(p.launch, b) + (on && on !== 'season' ? ` (${(boardById(on) || {}).name || on})` : '') : "the table's start"}`];
+  const b = p.build || store.lastBuild || defaultBuild(), on = p.launch && p.launch.board, name = attachmentLabel(b);
+  const other = on && on !== 'season' ? boardById(on).name : null;
+  const start = !p.launch ? 'Start not set' : other || (homeSide(p.launch.x) === 'left' ? 'Left side' : 'Right side');
+  const d = new Date(p.updated), today = d.toDateString() === new Date().toDateString();
+  const when = today ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+  return { line: [name === 'None' ? 'No attachment' : name, start, when].map((t) => t.replace(/ /g, '\u00a0')).join(' · '),
+    exact: p.launch ? `Start: ${startText(p.launch, b)}${other ? ` (${other})` : ''}` : 'Open it, put the robot where it starts and press Set start here' };
 }
 let startInfoKey = '';
 function updateStartInfo() {
@@ -531,6 +569,7 @@ nextRun.addEventListener('change', () => {
   loadProject(nextRun.value);                        // its program, its robot and attachment, the robot on its start spot
   replay.start = null; replay.snaps.clear(); updateRunState();   // step back can't cross a program change
   if (!scoring.match.launched || scoring.match.ended) return;
+  if (!scoring.mayUse(homeSide(world.startPose.x))) return;      // it was told why the robot was not moved there
   if (!scoring.fit().area) toast('Put the robot in a launch area before the next launch.', 'warn');
   else toast(`Next run: ${currentProject().name}. Press Run to launch it.`);
 });
@@ -539,6 +578,11 @@ shelf.addEventListener('click', (e) => {
   if (!b || runtime.running || replay.active) return;
   const it = shelf.items[Number(b.dataset.i)];
   if (scoring.match.launched && !scoring.match.ended) {
+    if (!scoring.fit().home) { toast('Attachments are swapped in home: bring the robot home first.', 'warn'); return; }
+    scoring.interrupt();
+    const side = homeSide(robot.x);
+    if (!gearHere(it.attachment, side)) { toast(`${sideRule(it.name)} It was left in the ${side === 'left' ? 'right' : 'left'} home.`, 'warn'); return; }
+    swapGear(it.attachment, side);
     robot.applyBuild({ ...robot.build, attachment: it.attachment });   // swapped in home mid-match: the project keeps its own
     hub.updatePortTypes();
     robot.setPose(robot.x, robot.y);
@@ -552,6 +596,9 @@ function loadProject(id) {
   if (!p) return;
   // an edit still waiting to be saved belongs to the project being left: save it there first
   if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; persistWorkspace(); }
+  // during a match, changing programs is the technicians handling the robot: the rules decide where it may go
+  const match = inMatchNow();
+  if (match) { if (runtime.running) stopRun(); else scoring.interrupt(); }
   runtime.stop();
   store.current = id;
   B.Events.disable();
@@ -560,10 +607,22 @@ function loadProject(id) {
     B.serialization.workspaces.load(p.state, workspace);
   } finally { B.Events.enable(); }
   workspace.scroll(24, 16);
-  robot.applyBuild(p.build || store.lastBuild || defaultBuild());
   world.setLaunchOverride(p.launch || null);        // a sample written for a particular start keeps it
+  let build = normalizeBuild(p.build || store.lastBuild || defaultBuild());
+  const start = world.startPose, across = match && start && !scoring.mayUse(homeSide(start.x));
+  if (match) {
+    const side = homeSide(across ? robot.x : start.x), a = build.attachment;
+    const away = across && !scoring.fit().home;      // not home yet: nothing is swapped out there
+    if (!away && gearHere(a, side)) swapGear(a, side);
+    else {
+      if (!away) toast(`${sideRule(attachmentLabel(build))} It was left in the ${side === 'left' ? 'right' : 'left'} home, so the robot keeps what it has on.`, 'warn');
+      build = { ...build, attachment: build.chassis === robot.build.chassis ? robot.build.attachment : { module: 'none', mount: 'front' } };
+    }
+  }
+  robot.applyBuild(build);
   if (hub.updatePortTypes) hub.updatePortTypes();
-  if (!runtime.running) robot.resetPose();
+  if (across) toast(`${sideRule()} "${p.name}" starts on the ${homeSide(start.x)}, so the robot was left where it is.`, 'warn');
+  else if (!runtime.running) { robot.resetPose(); if (match) scoring.placed(); }
   nameInput.value = p.name;
   syncSlot();
   saveStore();
@@ -636,7 +695,7 @@ function renderProjects() {
     + list.map((p) => `
     <div class="proj${p.id === store.current ? ' current' : ''}${selecting?.has(p.id) ? ' picked' : ''}" data-id="${p.id}">
       ${selecting ? `<input type="checkbox" class="pick" aria-label="Select"${selecting.has(p.id) ? ' checked' : ''}>` : ''}
-      <button type="button" class="open"><span class="pn"></span><span class="pa"></span><span class="ps"></span><span class="pd">${new Date(p.updated).toLocaleString()}</span></button>
+      <button type="button" class="open"><span class="pn"></span><span class="pd"></span></button>
       ${selecting ? '' : '<button type="button" class="ren" title="Rename this program">Rename</button><button type="button" class="del" title="Delete this program">Delete</button>'}
     </div>`).join('')
     + (selecting
@@ -668,7 +727,9 @@ function renderProjects() {
   panel.querySelectorAll('.proj').forEach((row, i) => {
     const id = row.dataset.id;
     row.querySelector('.pn').textContent = list[i].name;
-    [row.querySelector('.pa').textContent, row.querySelector('.ps').textContent] = programSetup(list[i]);
+    const setup = programSetup(list[i]);
+    row.querySelector('.pd').textContent = setup.line;
+    row.querySelector('.open').title = setup.exact;
     row.querySelector('.open').addEventListener('click', (e) => {
       if (selecting) { e.stopPropagation(); selecting.has(id) ? selecting.delete(id) : selecting.add(id); renderProjects(); return; }
       loadProject(id); panel.hidden = true;
@@ -786,7 +847,16 @@ $('#btnRedo').addEventListener('click', () => workspace.undo(true));
 
 // ---------- sim view tools ----------
 // a running program stops first, as you'd stop the real robot before picking it up
-$('#btnResetPos').addEventListener('click', () => { stopRun(); runtime.setStepMode(false); robot.resetPose(); robot.homeTools(); world.resetObstacles(); if (world.season) placeEquipment(true); });
+$('#btnResetPos').addEventListener('click', () => {
+  if (inMatchNow()) {                  // in a match: by the rules, and the models stay as they are
+    if (runtime.running) stopRun(); else scoring.interrupt();
+    runtime.setStepMode(false);
+    if (scoring.mayUse(homeSide(world.startPose.x))) { robot.resetPose(); robot.homeTools(); scoring.placed(); }
+    else toast(`${sideRule()} This program starts on the ${homeSide(world.startPose.x)}, and the robot must be launched from the ${scoring.match.allowed}.`, 'warn');
+    return;
+  }
+  stopRun(); runtime.setStepMode(false); robot.resetPose(); robot.homeTools(); world.resetObstacles(); if (world.season) placeEquipment(true);
+});
 // Start match / End match: a match is the competition (2:30 on the clock, launches from a launch area, precision
 // tokens); outside one, Run is free practice
 $('#btnLaunch').addEventListener('click', () => {

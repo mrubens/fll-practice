@@ -969,7 +969,7 @@ export class Sim3D {
       if (this.locked) return;                          // the robot itself is moved by hand only when it is stopped
       const hits = robotHits;
       if (!hits.length) return;
-      this.dragging = true;
+      this.dragging = true; this.dragMoved = false;
       this.controls.enabled = false;
       el.setPointerCapture(e.pointerId);
       el.style.cursor = 'grabbing';
@@ -1001,6 +1001,11 @@ export class Sim3D {
       }
       if (!this.dragging) { if (this.onMatPoint) this.onMatPoint(matPoint(e)); return; }
       toNdc(e);
+      if (!this.dragMoved) {                            // a click on the robot is not a move
+        if (this.pressAt && Math.hypot(e.clientX - this.pressAt.x, e.clientY - this.pressAt.y) < 4) return;
+        this.dragMoved = true;
+        if (this.onRobotLift) this.onRobotLift();
+      }
       if (ray.ray.intersectPlane(plane, hit)) this.robot.setPose(hit.x, hit.z);
     });
     const end = (e) => {
@@ -1047,6 +1052,7 @@ export class Sim3D {
       }
       if (!this.dragging) return;
       this.dragging = false;
+      if (this.dragMoved && this.onRobotSet) this.onRobotSet();
       this.controls.enabled = true;
       el.style.cursor = '';
       try { el.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
