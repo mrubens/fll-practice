@@ -70,14 +70,19 @@ export class Scoring {
   interrupt() {
     const m = this.match;
     if (!m.launched || m.ended || m.allowed) return null;
-    const ol = this.world.physics && this.world.physics.robotOutline(), r = this.robot;
-    const outside = !this.fit().home;
-    // the outline is the corners of its boxes: the points between them too, for a robot just over a home's edge
-    const pts = ol ? ol.pts.concat(ol.pts.slice(1).map((q, i) => [(q[0] + ol.pts[i][0]) / 2, (q[1] + ol.pts[i][1]) / 2])) : [[r.x, r.y]];
-    const within = pts.filter(([x, y]) => inHome(x, y));
-    m.allowed = !outside ? homeSide(r.x) : within.length ? homeSide(within[0][0]) : 'both';
+    const { home, side } = this.whereHome(), outside = !home;
+    m.allowed = side || 'both';
     if (outside && m.tokens > 0) { m.tokens--; m.interruptions++; this.recompute(); this.emit({ type: 'token', tokens: m.tokens, allowed: m.allowed }); }
     return outside;
+  }
+  /** Whether all of the robot is in home, and which home it is in or partly in (null when it is completely outside). */
+  whereHome() {
+    const ol = this.world.physics && this.world.physics.robotOutline(), r = this.robot;
+    if (this.fit().home) return { home: true, side: homeSide(r.x) };
+    // the outline is the corners of its boxes: the points between them too, for a robot just over a home's edge
+    const pts = ol ? ol.pts.concat(ol.pts.slice(1).map((q, i) => [(q[0] + ol.pts[i][0]) / 2, (q[1] + ol.pts[i][1]) / 2])) : [[r.x, r.y]];
+    const within = pts.find(([x, y]) => inHome(x, y));
+    return { home: false, side: within ? homeSide(within[0]) : null };
   }
   /** The robot was set down: one that could go to either home stays in the one it was put in. */
   placed() { const r = this.robot; if (this.match.allowed === 'both' && inHome(r.x, r.y)) this.match.allowed = homeSide(r.x); }

@@ -120,7 +120,7 @@ export class Runtime {
   get hasEventHats() { return this.hats.some((h) => h.type !== 'flipperevents_whenProgramStarts'); }
 
   checkFinished() {
-    if (this.running && this.threads.size === 0 && !this.hasEventHats) { this.finished = true; this.stop(); }   // ran to its end, not stopped
+    if (this.running && this.threads.size === 0 && !this.hasEventHats) { this.finished = true; if (this.onEnd) this.onEnd(); this.stop(); }   // ran to its end, not stopped
   }
 
   glow(block, on) {
@@ -411,6 +411,7 @@ const HANDLERS = {
     const opt = b.getFieldValue('STOP_OPTION');
     if (opt === 'this stack') throw new StopSignal();
     if (opt === 'other stacks') { this.stopOtherThreads(ctx); return; }
+    if (this.onEnd) this.onEnd();      // a "stop all" block ends the program too
     this.stop();
     throw new StopSignal();
   },

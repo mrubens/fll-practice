@@ -191,7 +191,7 @@ sim.onDragEquipment = (id, pos) => sim.onDragLoose(null, id, pos);
 // robot stopped. In free practice anything, even while a program runs: a seed anywhere (off its model too), and any
 // moving part of a model pulled with the mouse to try the mechanisms.
 const inMatchNow = () => !!(scoring.match.launched && !scoring.match.ended);
-const handsUsed = () => { if (runtime.running) { replay.start = null; replay.snaps.clear(); updateRunState(); } };   // step back can't replay a hand
+const handsUsed = () => { if (runtime.running) { runFrom = null; replay.start = null; replay.snaps.clear(); updateRunState(); } };   // step back can't replay a hand
 sim.canDragPiece = (oid, name) => {
   if (!world.physics || !world.season || !FIELD_SEEDS.some(([m, n]) => m === oid && n === name)) return false;
   const at = world.physics.loosePiece(oid, name);
@@ -222,6 +222,7 @@ function startRun() {
   hub.ensureAudio();
   replay.start = { kind: 'run', pose: { x: robot.x, y: robot.y, heading: robot.heading }, shafts: robot.shaftAngles(), equipment: equipmentNow() };
   replay.snaps.clear();
+  noteRunStart();
   runtime.start();
 }
 
@@ -264,6 +265,7 @@ function relaunch() {
   if (!scoring.mayUse(area.id)) { toast(`${sideRule()} Put it back in the ${scoring.match.allowed} home to launch.`, 'warn'); return false; }
   const res = scoring.launch();
   hub.ensureAudio();
+  noteRunStart();
   runtime.start();
   return res;
 }
@@ -527,29 +529,60 @@ function attachmentLabel(build) {
 function programSetup(p) {
   const b = p.build || store.lastBuild || defaultBuild(), on = p.launch && p.launch.board, name = attachmentLabel(b);
   const other = on && on !== 'season' ? boardById(on).name : null;
-  const start = !p.launch ? 'Start not set' : other || (homeSide(p.launch.x) === 'left' ? 'Left side' : 'Right side');
+  const start = !p.launch ? 'Start not set' : other || `${homeSide(p.launch.x) === 'left' ? 'Left' : 'Right'} → ${p.end ? endWord(p.end) : '?'}`;
   const d = new Date(p.updated), today = d.toDateString() === new Date().toDateString();
   const when = today ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : d.toLocaleDateString([], { month: 'short', day: 'numeric' });
   return { line: [name === 'None' ? 'No attachment' : name, start, when].map((t) => t.replace(/ /g, '\u00a0')).join(' · '),
-    exact: p.launch ? `Start: ${startText(p.launch, b)}${other ? ` (${other})` : ''}` : 'Open it, put the robot where it starts and press Set start here' };
+    exact: p.launch ? `Start: ${startText(p.launch, b)}${other ? ` (${other})` : `\n${endText(p, b)}`}` : 'Open it, put the robot where it starts and press Set start here' };
 }
 let startInfoKey = '';
 function updateStartInfo() {
   const p = currentProject();
   if (!p || !world.matReady) return;
   const own = world._ownStart(), b = programBuild(), busy = runtime.running || replay.active;
-  const key = JSON.stringify([store.current, own, world.startPose, attachmentKey(b.attachment), b.chassis, busy, (shelf.items || []).length]);
+  const key = JSON.stringify([store.current, own, world.startPose, attachmentKey(b.attachment), b.chassis, busy, p.end, (shelf.items || []).length]);
   if (key === startInfoKey) return;
   startInfoKey = key;
-  startInfo.textContent = `Start: ${startText(world.startPose)}${own ? '' : ' (the table\'s start)'} · Attachment: ${attachmentLabel(b)}`;
+  startInfo.textContent = `Start: ${startText(world.startPose)}${own ? '' : ' (the table\'s start)'}${own ? ` · ${endText(p, b)}` : ''} · Attachment: ${attachmentLabel(b)}`;
   setStartBtn.disabled = busy;
   clearStartBtn.hidden = !own;
   clearStartBtn.disabled = busy;
+}
+// Where the program ended the last time it ran to its end from its own start, on the season table. It goes when the
+// program, its start or its robot changes: it would be about something else then.
+let runFrom = null;                    // the run going on, when its end will count
+function noteRunStart() {
+  if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; persistWorkspace(); }
+  const p = currentProject(), o = p && p.launch;
+  const turn = o ? Math.abs((((robot.heading - o.heading) % 360) + 540) % 360 - 180) : 0;
+  const fits = o && world.season && (!o.board || o.board === 'season') && Math.hypot(robot.x - o.x, robot.y - o.y) < 1 && turn < 2
+    && attachmentKey(robot.build.attachment) === attachmentKey(normalizeBuild(p.build || robot.build).attachment);
+  if (fits) p.state = B.serialization.workspaces.save(workspace);
+  runFrom = fits ? p.id : null;
+}
+runtime.onEnd = () => {
+  const p = currentProject(), from = runFrom;
+  runFrom = null;
+  if (!p || from !== p.id || saveTimer || replay.active || !world.season) return;
+  const r = (v) => Math.round(v * 100) / 100, { home, side } = scoring.whereHome();
+  p.end = { x: r(robot.x), y: r(robot.y), heading: r(robot.heading), home, side };
+  p.state = B.serialization.workspaces.save(workspace);
+  startInfoKey = '';
+  saveStore();
+};
+function forgetEnd(p) { if (!p) return; delete p.end; startInfoKey = ''; if (p.id === store.current) runFrom = null; }
+/** Where a program ends, in words: 'Right' (in home), 'Partly right' or 'Field'. */
+function endWord(e) { const s = e.side === 'left' ? 'left' : 'right'; return e.home ? s[0].toUpperCase() + s.slice(1) : e.side ? `Partly ${s}` : 'Field'; }
+function endText(p, b) {
+  if (!p.end) return 'End: run it from its start to see';
+  const at = p.end.home ? `in the ${p.end.side} home` : p.end.side ? `partly in the ${p.end.side} home` : 'outside home';
+  return `End: ${at}, ${startText(p.end, b)}`;
 }
 function setStart(pose) {
   const p = currentProject();
   if (!p || runtime.running || replay.active) return false;
   p.launch = pose;
+  forgetEnd(p);
   p.updated = Date.now();
   world.setLaunchOverride(pose);
   saveStore();
@@ -641,7 +674,9 @@ function createProject(name, state, build, launch) {
 function persistWorkspace() {
   const p = currentProject();
   if (!p) return;
-  p.state = B.serialization.workspaces.save(workspace);
+  const state = B.serialization.workspaces.save(workspace);
+  if ((p.end || runFrom) && JSON.stringify(state) !== JSON.stringify(p.state)) forgetEnd(p);
+  p.state = state;
   p.updated = Date.now();
   saveStore();
 }
@@ -813,7 +848,7 @@ function applyBuildFromUi(b) {
   hub.updatePortTypes();
   if (!runtime.running) robot.setPose(robot.x, robot.y);
   const p = currentProject();
-  if (p) { p.build = robot.build; p.updated = Date.now(); }
+  if (p) { if (p.end && JSON.stringify(p.build) !== JSON.stringify(robot.build)) forgetEnd(p); p.build = robot.build; p.updated = Date.now(); }
   store.lastBuild = robot.build;
   saveStore();
 }
