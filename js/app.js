@@ -401,6 +401,8 @@ updateRunState();
 const nameInput = $('#projectName');
 let saveTimer = null;
 
+/** The order programs are listed in: by name, numbers by their value (Run 2 before Run 10). */
+const byName = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }) || (a.id < b.id ? -1 : 1);
 function currentProject() { return store.projects[store.current]; }
 
 // ---------- a match like the real one: a different program each run, attachments swapped in home ----------
@@ -486,7 +488,7 @@ function updateMatchBar() {
   matchBar.hidden = !show;
   if (!show) return;
   matchBar.querySelector('label').firstChild.textContent = inMatch ? 'Next run ' : 'Program ';
-  const list = Object.values(store.projects).sort((x, y) => x.name.localeCompare(y.name));
+  const list = Object.values(store.projects).sort(byName);
   nextRun.innerHTML = list.map((p) => `<option value="${p.id}">${p.name.replace(/[<&]/g, (c) => (c === '<' ? '&lt;' : '&amp;'))}</option>`).join('');
   nextRun.value = store.current;
   nextRun.disabled = busy;
@@ -688,7 +690,7 @@ function deleteProjects(ids) {
   saveStore();
 }
 function renderProjects() {
-  const list = Object.values(store.projects).sort((a, b) => b.updated - a.updated);
+  const list = Object.values(store.projects).sort(byName);
   const n = selecting ? selecting.size : 0;
   panel.innerHTML = `<div class="proj-head"><h3>My programs</h3>${list.length > 1
     ? `<button type="button" class="tb sel-toggle">${selecting ? 'Done' : 'Select'}</button>` : ''}</div>`
