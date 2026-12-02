@@ -199,6 +199,7 @@ a.vt { text-decoration: none; display: inline-flex; align-items: center; }
 .spike-modal .form { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .spike-modal label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
 .spike-modal select { font: inherit; font-weight: 700; color: var(--fg); padding: 7px; border-radius: 8px; border: 1px solid var(--line); background: #fff; }
+.spike-modal label.check { flex-direction: row; align-items: center; gap: 8px; font-size: 14px; color: var(--fg); cursor: pointer; }
 .spike-modal .btns { display: flex; justify-content: flex-end; gap: 8px; }
 .spike-modal .btns button { border: 1px solid var(--line); background: #fff; border-radius: 10px; padding: 8px 16px; font-weight: 700; }
 .spike-modal .btns .ok { background: var(--accent); border-color: var(--accent); color: #fff; }

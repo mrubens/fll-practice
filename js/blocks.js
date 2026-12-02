@@ -455,13 +455,35 @@ export function installDialogs() {
     back.innerHTML = `<div class="spike-modal" role="dialog" aria-modal="true">
       <p class="msg"></p>
       ${opts.input ? '<input class="in" type="text" autocomplete="off" maxlength="60">' : ''}
-      <div class="btns">${opts.cancel ? '<button type="button" class="cancel">Cancel</button>' : ''}<button type="button" class="ok">OK</button></div>
+      ${opts.hint ? '<p class="hint"></p>' : ''}
+      ${opts.check ? '<label class="check"><input type="checkbox"> <span></span></label>' : ''}
+      <div class="btns">${opts.buttons ? opts.buttons.map((b, i) => `<button type="button" class="${b.primary ? 'ok' : 'cancel'}" data-i="${i}"></button>`).join('')
+        : `${opts.cancel ? '<button type="button" class="cancel">Cancel</button>' : ''}<button type="button" class="ok">OK</button>`}</div>
     </div>`;
     if (opts.okLabel) back.querySelector('.ok').textContent = opts.okLabel;
     back.querySelector('.msg').textContent = opts.message;
+    if (opts.hint) back.querySelector('.hint').textContent = opts.hint;
+    if (opts.check) back.querySelector('.check span').textContent = opts.check;
     const input = back.querySelector('.in');
     if (input) input.value = opts.defaultValue ?? '';
     const done = (v) => { back.remove(); resolve(v); };
+    if (opts.buttons) {
+      // several choices: resolves the chosen one's value, with whether the box was ticked if there is one
+      const box = back.querySelector('.check input');
+      const pick = (v) => done(opts.check ? { value: v, all: box.checked } : v);
+      back.querySelectorAll('.btns button').forEach((el) => {
+        const b = opts.buttons[+el.dataset.i];
+        el.textContent = b.label;
+        el.addEventListener('click', () => pick(b.value));
+      });
+      back.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') pick(opts.escape);
+        else if (e.key === 'Enter' && e.target.tagName !== 'BUTTON' && e.target.type !== 'checkbox') pick(opts.buttons.find((b) => b.primary)?.value);
+      });
+      document.body.appendChild(back);
+      back.querySelector('.btns .ok')?.focus();
+      return;
+    }
     back.querySelector('.ok').addEventListener('click', () => done(input ? input.value : true));
     back.querySelector('.cancel')?.addEventListener('click', () => done(input ? null : false));
     back.addEventListener('keydown', (e) => {

@@ -34,7 +34,7 @@ Not affiliated with FIRST or the LEGO Group.
 
 ## Getting a program onto the real robot
 
-1. **Save .llsp3**, then open the file in the SPIKE App (web, desktop or iPad) and run it from there. This is the
+1. **Save** (a .llsp3 file), then open the file in the SPIKE App (web, desktop or iPad) and run it from there. This is the
    reliable way.
 2. **Connect hub**, then **Send to hub** (uploads and starts it) or **Save to hub** (uploads only, to run later from
    the hub's buttons) compile the program to SPIKE Python and upload it over Bluetooth to the chosen slot (Chrome or

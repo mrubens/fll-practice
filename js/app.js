@@ -39,7 +39,7 @@ function saveStore() {
     if (saveFailing) { saveFailing = false; toast('Saving works again.'); }
     return true;
   } catch {
-    if (!saveFailing) { saveFailing = true; setTimeout(() => toast('This browser is not saving your programs (its storage is full or blocked). Use Save .llsp3 to keep your work.', 'error'), 0); }
+    if (!saveFailing) { saveFailing = true; setTimeout(() => toast('This browser is not saving your programs (its storage is full or blocked). Use Save or Save all to keep your work.', 'error'), 0); }
     return false;
   }
 }
@@ -824,36 +824,75 @@ function renderProjects() {
 }
 
 // ---------- files ----------
+const fileBase = (name) => name.replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'Program';
+/** Hands `blob` to the viewer as `filename` (`ext` is its extension). `done` says what to do with it once saved. */
+async function saveBlob(blob, filename, ext, done) {
+  const downloads = window.claude && typeof window.claude.use === 'function' ? await window.claude.use('downloads') : null;
+  if (downloads) {
+    // Published (claude.ai) version: the viewer confirms the save. ".llsp3" may not be an allowed extension there.
+    try {
+      await downloads.save({ filename, data: blob });
+      toast(`Saved ${filename}. ${done}`);
+    } catch (err) {
+      if (err && err.code === 'rejected_extension' && ext !== '.zip') {
+        await downloads.save({ filename: `${filename}.zip`, data: blob });
+        toast(`Saved ${filename}.zip. Rename it to "${filename}" (remove .zip), then ${done.charAt(0).toLowerCase() + done.slice(1)}`, 'warn');
+      } else if (!err || err.code !== 'declined') throw err;
+    }
+    return;
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+  toast(`Saved ${filename}. ${done}`);
+}
 $('#btnSave').addEventListener('click', async () => {
   const p = currentProject();
   persistWorkspace();
   try {
     const blob = await exportLlsp3(workspace, p.name, { build: programBuild(), slot: p.slot || 0, launch: p.launch });
-    const base = p.name.replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'Program';
-    const downloads = window.claude && typeof window.claude.use === 'function' ? await window.claude.use('downloads') : null;
-    if (downloads) {
-      // Published (claude.ai) version: the viewer confirms the save. ".llsp3" may not be an allowed extension there.
-      try {
-        await downloads.save({ filename: `${base}.llsp3`, data: blob });
-        toast(`Saved ${base}.llsp3. Open it in the SPIKE App with Open Project.`);
-      } catch (err) {
-        if (err && err.code === 'rejected_extension') {
-          await downloads.save({ filename: `${base}.llsp3.zip`, data: blob });
-          toast(`Saved ${base}.llsp3.zip. Rename it to "${base}.llsp3" (remove .zip), then open it in the SPIKE App.`, 'warn');
-        } else if (!err || err.code !== 'declined') throw err;
-      }
-      return;
-    }
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `${base}.llsp3`;
-    document.body.appendChild(a);
-    a.click();
-    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
-    toast(`Saved ${a.download}. Open it in the SPIKE App with Open Project.`);
+    await saveBlob(blob, `${fileBase(p.name)}.llsp3`, '.llsp3', 'Open it in the SPIKE App with Open Project.');
   } catch (err) {
     console.error(err);
     toast('Could not save: ' + err.message, 'error');
+  }
+});
+// Every program in My programs, each its own .llsp3, in one .zip. Open takes the .zip back.
+$('#btnSaveAll').addEventListener('click', async () => {
+  persistWorkspace();
+  const btn = $('#btnSaveAll');
+  btn.disabled = true;
+  const scratch = new B.Workspace();   // a hidden workspace to turn each program's blocks into a file
+  try {
+    const zip = new window.JSZip(), used = new Set(), failed = [];
+    for (const p of Object.values(store.projects).sort(byName)) {
+      let file = fileBase(p.name);
+      for (let n = 2; used.has(file.toLowerCase()); n++) file = `${fileBase(p.name)} (${n})`;
+      used.add(file.toLowerCase());
+      try {
+        let ws = workspace, build = programBuild();
+        if (p.id !== store.current) {
+          B.Events.disable();
+          try { scratch.clear(); B.serialization.workspaces.load(p.state, scratch); } finally { B.Events.enable(); }
+          ws = scratch; build = normalizeBuild(p.build || store.lastBuild || defaultBuild());
+        }
+        zip.file(`${file}.llsp3`, await exportLlsp3(ws, p.name, { build, slot: p.slot || 0, launch: p.launch }));
+      } catch (err) { console.error(err); failed.push(p.name); }
+    }
+    const count = Object.keys(store.projects).length - failed.length;
+    const blob = await zip.generateAsync({ type: 'blob', mimeType: 'application/zip' });
+    const day = new Date().toLocaleDateString('en-CA');   // YYYY-MM-DD
+    await saveBlob(blob, `FLL programs ${day}.zip`, '.zip', `${count} program${count === 1 ? '' : 's'}. Unzip it to open them in the SPIKE App, or open the .zip here to get them all back.`);
+    if (failed.length) toast(`Left out (could not be saved): ${failed.join(', ')}`, 'error');
+  } catch (err) {
+    console.error(err);
+    toast('Could not save: ' + err.message, 'error');
+  } finally {
+    scratch.dispose();
+    btn.disabled = false;
   }
 });
 
@@ -865,15 +904,118 @@ document.addEventListener('drop', (e) => { e.preventDefault(); const f = e.dataT
 
 async function openFile(file) {
   try {
-    const { name, state, warnings, build, slot, launch } = await importLlsp3(await file.arrayBuffer());
-    createProject(name || file.name.replace(/\.llsp3$/i, ''), state, build, launch);
-    currentProject().slot = slot; saveStore(); syncSlot();
-    if (warnings.length) toast(warnings.slice(0, 3).join(' '), 'warn');
-    else toast(`Opened ${file.name}`);
+    const data = await file.arrayBuffer();
+    const zip = await window.JSZip.loadAsync(data);
+    const inner = zip.file('manifest.json') ? [] : zip.file(/\.llsp3$/i).filter((f) => !/(^|\/)(__MACOSX|\.)/.test(f.name));
+    if (!inner.length) {
+      const r = await importLlsp3(data);
+      await addPrograms([{ ...r, name: r.name || file.name.replace(/\.llsp3$/i, '') }], file.name);
+      return;
+    }
+    // a .zip of .llsp3 files (from Save all)
+    const items = [], failed = [];
+    for (const f of inner) {
+      const fallback = f.name.replace(/^.*\//, '').replace(/\.llsp3$/i, '');
+      try { const r = await importLlsp3(await f.async('uint8array')); items.push({ ...r, name: r.name || fallback }); } catch (err) { console.error(err); failed.push(fallback); }
+    }
+    await addPrograms(items, file.name, failed);
   } catch (err) {
     console.error(err);
     toast(err.message || 'Could not open that file.', 'error');
   }
+}
+
+// Programs compare by what they do: their blocks (not block ids or where they sit), robot, start and slot.
+const sameKey = (v) => (Array.isArray(v) ? v.map(sameKey) : v && typeof v === 'object'
+  ? Object.fromEntries(Object.keys(v).filter((k) => k !== 'id' && k !== 'x' && k !== 'y').sort().map((k) => [k, sameKey(v[k])])
+    .filter(([, x]) => !(x && typeof x === 'object' && !Array.isArray(x) && !Object.keys(x).length)))
+  : v);
+const slotOf = (p) => (Number.isInteger(p.slot) ? p.slot : 0);
+/** What differs between two programs, in words ([] when they are the same). */
+function differences(a, b, scratch) {
+  const blocks = (state) => {
+    B.Events.disable();
+    try { scratch.clear(); B.serialization.workspaces.load(state, scratch); return JSON.stringify(sameKey(B.serialization.workspaces.save(scratch))); } finally { B.Events.enable(); }
+  };
+  const robotOf = (p) => JSON.stringify(normalizeBuild(p.build || store.lastBuild || defaultBuild()));
+  const out = [];
+  if (blocks(a.state) !== blocks(b.state)) out.push('blocks');
+  if (robotOf(a) !== robotOf(b)) out.push('robot');
+  if (JSON.stringify(a.launch || null) !== JSON.stringify(b.launch || null)) out.push('start');
+  if (slotOf(a) !== slotOf(b)) out.push('hub slot');
+  return out;
+}
+const listWords = (w) => (w.length < 2 ? w.join('') : `${w.slice(0, -1).join(', ')} and ${w[w.length - 1]}`);
+/**
+ * Puts opened programs in My programs. One with the name of a program already here, and the same blocks, robot,
+ * start and slot, is left as it is; one that differs asks, like the Mac's Finder: keep both, skip it or replace it.
+ */
+async function addPrograms(items, fileName, failed = []) {
+  if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
+  persistWorkspace();   // the program on screen, as it is now, before comparing with it or replacing it
+  const scratch = new B.Workspace();
+  const added = [], replaced = [], same = [], skipped = [], warned = [];
+  let show = null, rest = null;   // rest: the choice ticked "for the rest"
+  try {
+    // compare first, so the question can say how many more will be asked
+    const plan = items.map((it) => {
+      const key = it.name.trim().toLowerCase();
+      const here = Object.values(store.projects).filter((p) => p.name.trim().toLowerCase() === key);
+      const diffs = here.map((p) => differences(p, it, scratch));
+      return { here, diffs, twin: here.find((p, j) => !diffs[j].length) };
+    });
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i], { here, diffs, twin } = plan[i];
+      if (twin) { same.push(it.name); show = twin.id; continue; }
+      let choice = 'both';
+      if (here.length) {
+        choice = rest;
+        if (!choice) {
+          const more = plan.slice(i + 1).filter((x) => x.here.length && !x.twin).length;
+          const r = await modal({
+            message: `A program named "${here[0].name}" is already in My programs. Do you want to replace it with the one in ${fileName}?`,
+            hint: `Their ${listWords(diffs[0])} ${diffs[0].length > 1 || diffs[0][0] === 'blocks' ? 'are' : 'is'} different. Replacing it can't be undone.`,
+            check: more ? `Do the same for the ${more === 1 ? 'next one like this' : `other ${more} like this`}` : null,
+            buttons: [{ label: 'Keep both', value: 'both' }, { label: items.length > 1 ? 'Skip' : 'Stop', value: 'skip' }, { label: 'Replace', value: 'replace', primary: true }],
+            escape: 'skip',
+          });
+          choice = more ? r.value : r;
+          if (more && r.all) rest = choice;
+        }
+      }
+      if (choice === 'skip') { skipped.push(it.name); continue; }
+      if (choice === 'replace') {
+        const p = here[0];
+        Object.assign(p, { state: it.state, build: normalizeBuild(it.build || store.lastBuild || defaultBuild()), launch: it.launch || null, slot: it.slot, updated: Date.now() });
+        forgetEnd(p);
+        replaced.push(p.name); show = p.id;
+      } else {
+        let name = it.name;
+        const taken = (n) => Object.values(store.projects).some((p) => p.name.trim().toLowerCase() === n.trim().toLowerCase());
+        for (let n = 2; taken(name); n++) name = `${it.name} ${n}`;   // "Program 2", as the Finder does
+        const id = uid();
+        store.projects[id] = { id, name, state: it.state, updated: Date.now(), build: normalizeBuild(it.build || store.lastBuild || defaultBuild()), launch: it.launch || null, slot: it.slot };
+        added.push(name); show = id;
+      }
+      if (it.warnings?.length) warned.push(it);
+    }
+  } finally { scratch.dispose(); }
+  if (show) loadProject(show); else saveStore();
+  syncSlot();
+  matchBarKey = '';
+  if (items.length === 1 && !failed.length) {
+    const it = items[0];
+    if (warned.length) toast(it.warnings.slice(0, 3).join(' '), 'warn');
+    else if (same.length) toast(`"${it.name}" is already in My programs, just the same.`);
+    else if (replaced.length) toast(`Replaced "${replaced[0]}" with the one in ${fileName}.`);
+    else if (added.length) toast(added[0] === it.name ? `Opened ${fileName}` : `Opened ${fileName} as "${added[0]}".`);
+    return;
+  }
+  const n = (k, w) => `${k} ${w}`;
+  const parts = [added.length && n(added.length, 'added'), replaced.length && n(replaced.length, 'replaced'), same.length && n(same.length, 'already here'), skipped.length && n(skipped.length, 'skipped')].filter(Boolean);
+  toast(`${fileName}: ${parts.join(', ') || 'nothing to add'}.`
+    + (warned.length ? ` Check ${warned.map((w) => w.name).join(', ')}: some blocks were changed.` : '')
+    + (failed.length ? ` Could not open: ${failed.join(', ')}.` : ''), failed.length ? 'error' : warned.length ? 'warn' : 'info');
 }
 
 // ---------- robot builder ----------
