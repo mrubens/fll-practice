@@ -151,6 +151,8 @@ export async function exportLlsp3(workspace, name, extras = {}) {
   zip.file('icon.svg', ICON_SVG, { compression: 'DEFLATE' });
   if (extras.build) zip.file('spikesim-build.json', JSON.stringify(extras.build), { compression: 'DEFLATE' });
   if (extras.launch) zip.file('spikesim-start.json', JSON.stringify(extras.launch), { compression: 'DEFLATE' });
+  // which program in My programs this is, so opening it again finds it even after a rename
+  if (extras.id) zip.file('spikesim-program.json', JSON.stringify({ id: extras.id }), { compression: 'DEFLATE' });
   return zip.generateAsync({ type: 'blob', mimeType: 'application/zip' });
 }
 
@@ -182,8 +184,11 @@ export async function importLlsp3(data) {
       if ([s.x, s.y, s.heading].every(Number.isFinite) && Math.abs(s.x) <= 118.2 && Math.abs(s.y) <= 57.2) launch = { x: s.x, y: s.y, heading: s.heading, ...(typeof s.board === 'string' ? { board: s.board } : {}) };
     } catch { launch = null; }
   }
+  let id = null;
+  const idFile = zip.file('spikesim-program.json');
+  if (idFile) { try { const v = JSON.parse(await idFile.async('string')).id; if (typeof v === 'string' && /^[a-z0-9]{4,16}$/i.test(v)) id = v; } catch { id = null; } }
   const slot = Number.isInteger(manifest.slotIndex) && manifest.slotIndex >= 0 && manifest.slotIndex <= 19 ? manifest.slotIndex : 0;
-  return { name: manifest.name || 'Project', state, warnings, build, slot, launch };
+  return { name: manifest.name || 'Project', state, warnings, build, slot, launch, id };
 }
 
 export function projectToState(project, warnings = []) {

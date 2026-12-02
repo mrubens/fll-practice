@@ -853,7 +853,7 @@ $('#btnSave').addEventListener('click', async () => {
   const p = currentProject();
   persistWorkspace();
   try {
-    const blob = await exportLlsp3(workspace, p.name, { build: programBuild(), slot: p.slot || 0, launch: p.launch });
+    const blob = await exportLlsp3(workspace, p.name, { build: programBuild(), slot: p.slot || 0, launch: p.launch, id: p.id });
     await saveBlob(blob, `${fileBase(p.name)}.llsp3`, '.llsp3', 'Open it in the SPIKE App with Open Project.');
   } catch (err) {
     console.error(err);
@@ -879,7 +879,7 @@ $('#btnSaveAll').addEventListener('click', async () => {
           try { scratch.clear(); B.serialization.workspaces.load(p.state, scratch); } finally { B.Events.enable(); }
           ws = scratch; build = normalizeBuild(p.build || store.lastBuild || defaultBuild());
         }
-        zip.file(`${file}.llsp3`, await exportLlsp3(ws, p.name, { build, slot: p.slot || 0, launch: p.launch }));
+        zip.file(`${file}.llsp3`, await exportLlsp3(ws, p.name, { build, slot: p.slot || 0, launch: p.launch, id: p.id }));
       } catch (err) { console.error(err); failed.push(p.name); }
     }
     const count = Object.keys(store.projects).length - failed.length;
@@ -958,10 +958,12 @@ async function addPrograms(items, fileName, failed = []) {
   let show = null, rest = null;   // rest: the choice ticked "for the rest"
   try {
     // compare first, so the question can say how many more will be asked
+    // the same program: the one this file was saved from (even if renamed since), else one with its name
     const plan = items.map((it) => {
       const key = it.name.trim().toLowerCase();
-      const here = Object.values(store.projects).filter((p) => p.name.trim().toLowerCase() === key);
-      const diffs = here.map((p) => differences(p, it, scratch));
+      const mine = it.id && store.projects[it.id];
+      const here = mine ? [mine] : Object.values(store.projects).filter((p) => p.name.trim().toLowerCase() === key);
+      const diffs = here.map((p) => [...(p.name.trim().toLowerCase() !== key ? ['name'] : []), ...differences(p, it, scratch)]);
       return { here, diffs, twin: here.find((p, j) => !diffs[j].length) };
     });
     for (let i = 0; i < items.length; i++) {
@@ -973,8 +975,13 @@ async function addPrograms(items, fileName, failed = []) {
         if (!choice) {
           const more = plan.slice(i + 1).filter((x) => x.here.length && !x.twin).length;
           const r = await modal({
-            message: `A program named "${here[0].name}" is already in My programs. Do you want to replace it with the one in ${fileName}?`,
-            hint: `Their ${listWords(diffs[0])} ${diffs[0].length > 1 || diffs[0][0] === 'blocks' ? 'are' : 'is'} different. Replacing it can't be undone.`,
+            message: here[0].name.trim().toLowerCase() === it.name.trim().toLowerCase()
+              ? `A program named "${here[0].name}" is already in My programs. Do you want to replace it with the one in ${fileName}?`
+              : `"${it.name}" in ${fileName} is "${here[0].name}" in My programs, renamed. Do you want to replace it with the one in the file?`,
+            hint: `${(() => {
+              const d = diffs[0].filter((w) => w !== 'name');
+              return d.length ? `Their ${listWords(d)} ${d.length > 1 || d[0] === 'blocks' ? 'are' : 'is'} different.` : 'Only the name is different.';
+            })()} Replacing it can't be undone.`,
             check: more ? `Do the same for the ${more === 1 ? 'next one like this' : `other ${more} like this`}` : null,
             buttons: [{ label: 'Keep both', value: 'both' }, { label: items.length > 1 ? 'Skip' : 'Stop', value: 'skip' }, { label: 'Replace', value: 'replace', primary: true }],
             escape: 'skip',
@@ -986,14 +993,14 @@ async function addPrograms(items, fileName, failed = []) {
       if (choice === 'skip') { skipped.push(it.name); continue; }
       if (choice === 'replace') {
         const p = here[0];
-        Object.assign(p, { state: it.state, build: normalizeBuild(it.build || store.lastBuild || defaultBuild()), launch: it.launch || null, slot: it.slot, updated: Date.now() });
+        Object.assign(p, { name: it.name, state: it.state, build: normalizeBuild(it.build || store.lastBuild || defaultBuild()), launch: it.launch || null, slot: it.slot, updated: Date.now() });
         forgetEnd(p);
-        replaced.push(p.name); show = p.id;
+        replaced.push(p.name); show = p.id; matchBarKey = '';
       } else {
         let name = it.name;
         const taken = (n) => Object.values(store.projects).some((p) => p.name.trim().toLowerCase() === n.trim().toLowerCase());
         for (let n = 2; taken(name); n++) name = `${it.name} ${n}`;   // "Program 2", as the Finder does
-        const id = uid();
+        const id = it.id && !store.projects[it.id] ? it.id : uid();
         store.projects[id] = { id, name, state: it.state, updated: Date.now(), build: normalizeBuild(it.build || store.lastBuild || defaultBuild()), launch: it.launch || null, slot: it.slot };
         added.push(name); show = id;
       }
@@ -1494,4 +1501,4 @@ async function fastRun(maxSeconds = 600) {
   replay.active = false; sim.render(); updateRunState();
   return { steps, seconds: +(steps / 200).toFixed(1), score: scoring.score, met: Object.entries(scoring.state).filter(([, v]) => v.met).map(([k]) => k) };
 }
-window.spikeApp = { workspace, robot, world, runtime, sim, hub, store, scoring, modelCard, fastRun, compilePython: () => compilePython(workspace, { ...robot.config, calibration: robot.geom.calibration, hub: robot.build.hub }), exportLlsp3: (name) => exportLlsp3(workspace, name || currentProject().name, { build: programBuild(), slot: hubSlot(), launch: currentProject().launch }), importLlsp3, loadProject, createProject };
+window.spikeApp = { workspace, robot, world, runtime, sim, hub, store, scoring, modelCard, fastRun, compilePython: () => compilePython(workspace, { ...robot.config, calibration: robot.geom.calibration, hub: robot.build.hub }), exportLlsp3: (name) => exportLlsp3(workspace, name || currentProject().name, { build: programBuild(), slot: hubSlot(), launch: currentProject().launch, id: name ? undefined : currentProject().id }), importLlsp3, loadProject, createProject };
